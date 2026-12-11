@@ -1,0 +1,1138 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Crown,
+  Download,
+  Globe,
+  Landmark,
+  Search,
+  Settings,
+  Shield,
+  Smartphone,
+  Swords,
+  Trash2,
+  Upload,
+  Users,
+} from 'lucide-react';
+import {
+  CITY_STATIC_MAP,
+  COUNTRY_META_MAP,
+  GAME_DATA,
+  OFFICIAL_TITLES,
+} from '../engine/data';
+import { performDiplomacy, type DiplomacyAction } from '../engine/diplomacy';
+import {
+  buyGrain,
+  moveCapital,
+  sellGrain,
+  setDomesticBudget,
+  toggleAdminMode,
+} from '../engine/domestic';
+import {
+  getCityGenerals,
+  getCountryCities,
+  getCountryGenerals,
+  getCountrySummary,
+} from '../engine/init';
+import {
+  buildChariots,
+  moveArmy,
+  recruitTroops,
+  repairWall,
+  transferTroops,
+} from '../engine/military';
+import {
+  appointGovernor,
+  appointOfficial,
+  appointPM,
+  exileGeneral,
+  handlePrisoner,
+  recruitFreeGeneral,
+} from '../engine/personnel';
+import {
+  deleteSlot,
+  exportSaveJson,
+  importSaveJson,
+  listSaveSlots,
+  loadFromSlot,
+  saveToSlot,
+} from '../engine/storage';
+import type { CityBudgets, GameState, GeneralState } from '../engine/types';
+import { OfficerCard } from './OfficerCard';
+import { Portrait } from './Portrait';
+import { PWAInstallModal, usePWAInstall } from './PWAInstallBanner';
+
+export type PanelTab = 'military' | 'domestic' | 'diplomacy' | 'intel' | 'personnel' | 'system';
+
+interface CityPanelProps {
+  state: GameState;
+  selectedCityId: number;
+  activeTab: PanelTab;
+  onChangeTab: (tab: PanelTab) => void;
+  onSelectCity: (cityId: number) => void;
+  onStateChange: (nextState: GameState, toast?: string) => void;
+  onOpenInvasion: (fromCityId: number, targetCityId: number) => void;
+  onReturnTitle: () => void;
+}
+
+const DIPLO_OPTIONS: Array<{ id: DiplomacyAction; label: string; needsThird?: boolean }> = [
+  { id: 'friendly_visit', label: '親善訪問 (30金)' },
+  { id: 'pay_tribute', label: '繳納貢金 (40金)' },
+  { id: 'intimidate', label: '國力威嚇 (降伏)' },
+  { id: 'demand_tribute', label: '強行索貢 (附庸)' },
+  { id: 'declare_war', label: '宣告戰爭' },
+  { id: 'non_aggression', label: '不戰同盟 (40金)' },
+  { id: 'break_alliance', label: '同盟破裂' },
+  { id: 'sue_peace', label: '派使求和 (50金)' },
+  { id: 'sow_discord', label: '國際離間 (40金)', needsThird: true },
+  { id: 'war_alliance', label: '戰爭同盟 (聯軍)', needsThird: true },
+];
+
+export const CityPanel: React.FC<CityPanelProps> = ({
+  state,
+  selectedCityId,
+  activeTab,
+  onChangeTab,
+  onSelectCity,
+  onStateChange,
+  onOpenInvasion,
+  onReturnTitle,
+}) => {
+  const city = state.cities[selectedCityId];
+  const cityStat = CITY_STATIC_MAP[selectedCityId];
+  const ownerMeta = COUNTRY_META_MAP[city.owner];
+  const isMine = city.owner === state.playerCountryId;
+  const cityGens = getCityGenerals(state, selectedCityId);
+  const myGens = getCountryGenerals(state, state.playerCountryId);
+  const myCities = getCountryCities(state, state.playerCountryId);
+  const gov = state.generals[city.governorId];
+  const freeGens = Object.values(state.generals).filter(
+    (g) => g.cityId === selectedCityId && g.status === 3
+  );
+  const prisoners = Object.values(state.generals).filter(
+    (g) => g.cityId === selectedCityId && g.status === 6
+  );
+
+  const [inspectGen, setInspectGen] = useState<GeneralState | null>(null);
+
+  // Military state
+  const [milGenId, setMilGenId] = useState<number>(cityGens[0]?.id ?? 0);
+  const [milAmount, setMilAmount] = useState<number>(10);
+  const [transToId, setTransToId] = useState<number>(cityGens[1]?.id ?? 0);
+  const [moveDestId, setMoveDestId] = useState<number>(
+    cityStat.neighbors.find((n) => state.cities[n]?.owner === state.playerCountryId) ?? 0
+  );
+  const [moveGold, setMoveGold] = useState<number>(0);
+  const [moveGrain, setMoveGrain] = useState<number>(0);
+  const [moveSelGens, setMoveSelGens] = useState<number[]>([]);
+
+  // Domestic state
+  const [budgetDraft, setBudgetDraft] = useState<CityBudgets>(city.budgets);
+  const [grainQty, setGrainQty] = useState<number>(20);
+  React.useEffect(() => {
+    setBudgetDraft(city.budgets);
+    const cg = getCityGenerals(state, selectedCityId);
+    setMilGenId(cg[0]?.id ?? 0);
+    setTransToId(cg[1]?.id ?? cg[0]?.id ?? 0);
+    setMoveDestId(
+      CITY_STATIC_MAP[selectedCityId].neighbors.find((n) => state.cities[n]?.owner === state.playerCountryId) ?? 0
+    );
+    setMoveSelGens([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCityId]);
+
+  // Diplomacy state
+  const aliveOthers = useMemo(
+    () =>
+      GAME_DATA.countries.filter(
+        (c) => c.id !== state.playerCountryId && getCountryCities(state, c.id).length > 0
+      ),
+    [state]
+  );
+  const [diploTarget, setDiploTarget] = useState<number>(aliveOthers[0]?.id ?? 1);
+  const [diploThird, setDiploThird] = useState<number>(aliveOthers[1]?.id ?? aliveOthers[0]?.id ?? 1);
+  const [diploAction, setDiploAction] = useState<DiplomacyAction>('friendly_visit');
+  const [diploEnvoy, setDiploEnvoy] = useState<number>(myGens[0]?.id ?? 0);
+
+  // Personnel state
+  const [persTargetGen, setPersTargetGen] = useState<number>(myGens[0]?.id ?? 0);
+  const [officialSlot, setOfficialSlot] = useState<0 | 1 | 2 | 3>(0);
+
+  // Intel state
+  const [intelSub, setIntelSub] = useState<'power' | 'diplo' | 'encyclopedia'>('power');
+  const [searchText, setSearchText] = useState('');
+
+  // System state
+  const [, setSlotTick] = useState(0);
+  const [showPwaGuide, setShowPwaGuide] = useState(false);
+  const importRef = useRef<HTMLInputElement>(null);
+  const { canPrompt, isInstalled, triggerInstall } = usePWAInstall();
+
+  const effectiveMilGen = cityGens.some((g) => g.id === milGenId) ? milGenId : (cityGens[0]?.id ?? 0);
+  const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : (myGens[0]?.id ?? 0);
+  const effectivePersGen = myGens.some((g) => g.id === persTargetGen) ? persTargetGen : (myGens[0]?.id ?? 0);
+
+  const neighborEnemyCities = cityStat.neighbors
+    .map((id) => state.cities[id])
+    .filter((c) => c && c.owner !== state.playerCountryId);
+  const neighborFriendlyCities = cityStat.neighbors
+    .map((id) => state.cities[id])
+    .filter((c) => c && c.owner === state.playerCountryId);
+
+  const slots = listSaveSlots();
+
+  const encyclopediaList = useMemo(() => {
+    const q = searchText.trim();
+    const all = Object.values(state.generals);
+    const filtered = q ? all.filter((g) => g.name.includes(q)) : all;
+    return filtered.slice(0, 40);
+  }, [state.generals, searchText]);
+
+  const handleExport = () => {
+    const blob = new Blob([exportSaveJson(state)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zhanguoce_BC${state.yearBC}_${state.month}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = importSaveJson(String(reader.result ?? ''));
+      if (parsed) {
+        onStateChange(parsed, '存檔匯入成功！');
+      } else {
+        onStateChange(state, '存檔格式無效。');
+      }
+    };
+    reader.readAsText(f);
+    e.target.value = '';
+  };
+
+  const tabs: Array<{ id: PanelTab; label: string; icon: React.ReactNode }> = [
+    { id: 'military', label: '軍事', icon: <Swords size={13} /> },
+    { id: 'domestic', label: '內政', icon: <Landmark size={13} /> },
+    { id: 'diplomacy', label: '外交', icon: <Globe size={13} /> },
+    { id: 'intel', label: '情報', icon: <BarChart3 size={13} /> },
+    { id: 'personnel', label: '人事', icon: <Users size={13} /> },
+    { id: 'system', label: '系統', icon: <Settings size={13} /> },
+  ];
+
+  return (
+    <div className="panel side-pane">
+      {/* Selected City Header */}
+      <div
+        style={{
+          padding: '10px 12px',
+          borderBottom: '1px solid var(--border-bronze)',
+          background: '#191410',
+          display: 'flex',
+          gap: 10,
+          alignItems: 'center',
+        }}
+      >
+        <Portrait generalId={gov?.id ?? 0} width={44} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 16, color: '#f5e8cc' }}>{cityStat.name}</strong>
+            <span className="badge" style={{ background: ownerMeta.color, borderColor: ownerMeta.accent }}>
+              {ownerMeta.name}
+            </span>
+            {state.countries[city.owner]?.capitalId === city.id && (
+              <span className="badge" style={{ background: '#4e3c18', color: '#f2c94c' }}>
+                <Crown size={10} style={{ marginRight: 3 }} /> 國都
+              </span>
+            )}
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              城守：{gov ? gov.name : '虛位'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 10, fontSize: 12, color: 'var(--text-muted)', marginTop: 4, flexWrap: 'wrap' }}>
+            <span>兵 <strong style={{ color: '#ece2ce' }}>{cityGens.reduce((s, g) => s + g.troops, 0) * 100}</strong></span>
+            <span>金 <strong style={{ color: '#f2c94c' }}>{city.gold}</strong></span>
+            <span>糧 <strong style={{ color: '#82e0aa' }}>{city.grain}</strong></span>
+            <span>農 <strong style={{ color: '#ece2ce' }}>{city.agriculture}</strong></span>
+            <span>商 <strong style={{ color: '#ece2ce' }}>{city.commerce}</strong></span>
+            <span>城防 <strong style={{ color: '#ece2ce' }}>{city.wall}/{cityStat.maxWall}</strong></span>
+          </div>
+        </div>
+      </div>
+
+      {/* 6 Command Tabs */}
+      <div className="tab-bar">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            className={`tab-btn ${activeTab === t.id ? 'active' : ''}`}
+            onClick={() => onChangeTab(t.id)}
+          >
+            {t.icon}
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Body */}
+      <div className="scroll-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {/* City Detail Stats + Stationed Generals (on military/domestic) */}
+        {(activeTab === 'military' || activeTab === 'domestic') && (
+          <div className="stat-grid">
+            <div className="stat-chip"><span>人民</span><strong>{city.population.toLocaleString()}</strong></div>
+            <div className="stat-chip"><span>支持</span><strong>{city.support}%</strong></div>
+            <div className="stat-chip"><span>防洪</span><strong>{city.floodControl}%</strong></div>
+            <div className="stat-chip"><span>統治</span><strong>{city.adminMode === 0 ? '中央' : '自治'}</strong></div>
+          </div>
+        )}
+
+        {/* MILITARY TAB */}
+        {activeTab === 'military' && (
+          <>
+            {!isMine ? (
+              <div className="card" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                此城為 {ownerMeta.name} 領土。若要出兵攻打，請先點擊相鄰的我國城池發動「軍事出兵」。
+              </div>
+            ) : (
+              <>
+                {/* Invasion targets */}
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>軍事出兵（相鄰敵城）</strong>
+                  {neighborEnemyCities.length === 0 ? (
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>周圍皆為我國領土，無相鄰敵城。</span>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {neighborEnemyCities.map((nc) => (
+                        <button
+                          key={nc.id}
+                          className="btn-primary btn-sm"
+                          onClick={() => onOpenInvasion(city.id, nc.id)}
+                        >
+                          <Swords size={13} /> 攻打 {CITY_STATIC_MAP[nc.id].name}（{COUNTRY_META_MAP[nc.owner].short}）
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Recruit / Chariots / Wall */}
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>徵兵・造車・修城</strong>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 6 }}>
+                    <select
+                      className="form-select-input"
+                      value={effectiveMilGen}
+                      onChange={(e) => setMilGenId(Number(e.target.value))}
+                    >
+                      {cityGens.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}（{g.troops * 100}兵 / {g.chariots}車）
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      className="form-select-input"
+                      min={1}
+                      max={100}
+                      value={milAmount}
+                      onChange={(e) => setMilAmount(Number(e.target.value))}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn-sm"
+                      disabled={!effectiveMilGen}
+                      onClick={() => {
+                        const r = recruitTroops(state, city.id, effectiveMilGen, milAmount);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      召募新兵 ({milAmount * 100}人)
+                    </button>
+                    <button
+                      className="btn-sm"
+                      disabled={!effectiveMilGen}
+                      onClick={() => {
+                        const r = buildChariots(state, city.id, effectiveMilGen, milAmount);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      製造戰車 ({milAmount}乘)
+                    </button>
+                    <button
+                      className="btn-sm"
+                      onClick={() => {
+                        const r = repairWall(state, city.id, milAmount * 3);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      <Shield size={13} /> 修築城牆 ({milAmount * 3}金)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Transfer troops */}
+                {cityGens.length >= 2 && (
+                  <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>兵權分配（同城調撥）</strong>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        由 {state.generals[effectiveMilGen]?.name} 撥給：
+                      </span>
+                      <select
+                        className="form-select-input"
+                        value={transToId}
+                        onChange={(e) => setTransToId(Number(e.target.value))}
+                      >
+                        {cityGens
+                          .filter((g) => g.id !== effectiveMilGen)
+                          .map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name}（{g.troops * 100}兵）
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        className="btn-sm"
+                        onClick={() => {
+                          const r = transferTroops(state, city.id, effectiveMilGen, transToId, milAmount, 0);
+                          onStateChange(r.state, r.message);
+                        }}
+                      >
+                        調撥 {milAmount * 100} 兵
+                      </button>
+                      <button
+                        className="btn-sm"
+                        onClick={() => {
+                          const r = transferTroops(state, city.id, effectiveMilGen, transToId, 0, milAmount);
+                          onStateChange(r.state, r.message);
+                        }}
+                      >
+                        調撥 {milAmount} 車
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Move army */}
+                {neighborFriendlyCities.length > 0 && (
+                  <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>移動軍隊 / 輸送物資</strong>
+                    <select
+                      className="form-select-input"
+                      value={moveDestId}
+                      onChange={(e) => setMoveDestId(Number(e.target.value))}
+                    >
+                      {neighborFriendlyCities.map((nc) => (
+                        <option key={nc.id} value={nc.id}>
+                          目的地：{CITY_STATIC_MAP[nc.id].name}
+                        </option>
+                      ))}
+                    </select>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {cityGens.map((g) => {
+                        const checked = moveSelGens.includes(g.id);
+                        return (
+                          <button
+                            key={g.id}
+                            className="btn-sm"
+                            onClick={() =>
+                              setMoveSelGens((p) => (p.includes(g.id) ? p.filter((x) => x !== g.id) : [...p, g.id]))
+                            }
+                            style={{
+                              borderColor: checked ? 'var(--accent-gold)' : undefined,
+                              background: checked ? '#342719' : undefined,
+                            }}
+                          >
+                            {g.name}({g.troops * 100})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <label style={{ fontSize: 12 }}>
+                        運金
+                        <input
+                          type="number"
+                          className="form-select-input"
+                          min={0}
+                          max={city.gold}
+                          value={moveGold}
+                          onChange={(e) => setMoveGold(Number(e.target.value))}
+                        />
+                      </label>
+                      <label style={{ fontSize: 12 }}>
+                        運糧
+                        <input
+                          type="number"
+                          className="form-select-input"
+                          min={0}
+                          max={city.grain}
+                          value={moveGrain}
+                          onChange={(e) => setMoveGrain(Number(e.target.value))}
+                        />
+                      </label>
+                    </div>
+                    <button
+                      className="btn-sm"
+                      onClick={() => {
+                        const r = moveArmy(state, city.id, moveDestId, moveSelGens, moveGold, moveGrain);
+                        setMoveSelGens([]);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      執行移防
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Stationed generals list */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                駐地武將（{cityGens.length} 人）
+              </strong>
+              {cityGens.length === 0 ? (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>空城無將領駐守。</span>
+              ) : (
+                cityGens.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setInspectGen(g)}
+                    style={{ justifyContent: 'space-between', padding: '6px 8px' }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Portrait generalId={g.id} width={32} />
+                      <span>
+                        <strong>{g.name}</strong>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
+                          智{g.zhi} 勇{g.yong}
+                        </span>
+                      </span>
+                    </span>
+                    <span style={{ fontSize: 12, color: '#f2c94c' }}>
+                      {g.troops * 100}兵 · 忠{g.loyalty}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </>
+        )}
+
+        {/* DOMESTIC TAB */}
+        {activeTab === 'domestic' && (
+          <>
+            {!isMine ? (
+              <div className="card" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                非我國領地，僅可檢視城池基本資料。
+              </div>
+            ) : (
+              <>
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>內政預算（每月自動執行）</strong>
+                    <span style={{ fontSize: 12, color: '#f2c94c' }}>
+                      合計 {budgetDraft.support + budgetDraft.training + budgetDraft.agriculture + budgetDraft.commerce + budgetDraft.flood} 金/月
+                    </span>
+                  </div>
+                  {(
+                    [
+                      ['support', '民心支持'],
+                      ['training', '軍隊訓練'],
+                      ['agriculture', '農業開發'],
+                      ['commerce', '市鎮商業'],
+                      ['flood', '防洪建設'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key} style={{ display: 'grid', gridTemplateColumns: '74px 1fr 36px', gap: 8, alignItems: 'center', fontSize: 13 }}>
+                      <span>{label}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={25}
+                        value={budgetDraft[key]}
+                        onChange={(e) => setBudgetDraft({ ...budgetDraft, [key]: Number(e.target.value) })}
+                      />
+                      <strong style={{ textAlign: 'right', color: 'var(--accent-gold)' }}>{budgetDraft[key]}</strong>
+                    </div>
+                  ))}
+                  <button
+                    className="btn-gold btn-sm"
+                    onClick={() => {
+                      const r = setDomesticBudget(state, city.id, budgetDraft);
+                      onStateChange(r.state, r.message);
+                    }}
+                  >
+                    核定本月預算
+                  </button>
+                </div>
+
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>糧食買賣與政令</strong>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input
+                      type="number"
+                      className="form-select-input"
+                      style={{ width: 90 }}
+                      min={2}
+                      max={500}
+                      value={grainQty}
+                      onChange={(e) => setGrainQty(Number(e.target.value))}
+                    />
+                    <button
+                      className="btn-sm"
+                      onClick={() => {
+                        const r = buyGrain(state, city.id, grainQty);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      買入米糧
+                    </button>
+                    <button
+                      className="btn-sm"
+                      onClick={() => {
+                        const r = sellGrain(state, city.id, grainQty);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      賣出米糧
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn-sm"
+                      onClick={() => {
+                        const r = toggleAdminMode(state, city.id);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      切換政令（目前：{city.adminMode === 0 ? '中央接管' : '地方自治'}）
+                    </button>
+                    <button
+                      className="btn-sm"
+                      onClick={() => {
+                        const r = moveCapital(state, city.id);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      遷移首府至本城 (100金)
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* DIPLOMACY TAB */}
+        {activeTab === 'diplomacy' && (
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>列國縱橫外交</strong>
+            <label style={{ fontSize: 12 }}>
+              對象國家
+              <select
+                className="form-select-input"
+                value={diploTarget}
+                onChange={(e) => setDiploTarget(Number(e.target.value))}
+              >
+                {aliveOthers.map((c) => {
+                  const d = state.diplomacy[state.playerCountryId]?.[c.id];
+                  const stLabel = d?.status === 1 ? '同盟' : d?.status === 2 ? '交戰' : '中立';
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name}（{stLabel} · 友好 {d?.relation ?? 50}）
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            <label style={{ fontSize: 12 }}>
+              外交指令
+              <select
+                className="form-select-input"
+                value={diploAction}
+                onChange={(e) => setDiploAction(e.target.value as DiplomacyAction)}
+              >
+                {DIPLO_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {DIPLO_OPTIONS.find((o) => o.id === diploAction)?.needsThird && (
+              <label style={{ fontSize: 12 }}>
+                第三國
+                <select
+                  className="form-select-input"
+                  value={diploThird}
+                  onChange={(e) => setDiploThird(Number(e.target.value))}
+                >
+                  {aliveOthers
+                    .filter((c) => c.id !== diploTarget)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+
+            <label style={{ fontSize: 12 }}>
+              指派使節（依 智／信 決定成功率）
+              <select
+                className="form-select-input"
+                value={effectiveEnvoy}
+                onChange={(e) => setDiploEnvoy(Number(e.target.value))}
+              >
+                {myGens
+                  .slice()
+                  .sort((a, b) => b.zhi - a.zhi)
+                  .map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}（智{g.zhi} 信{g.xin}）
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <button
+              className="btn-gold"
+              onClick={() => {
+                const r = performDiplomacy(state, diploAction, diploTarget, effectiveEnvoy, diploThird);
+                onStateChange(r.state, r.message);
+              }}
+            >
+              派出使節
+            </button>
+          </div>
+        )}
+
+        {/* INTEL TAB */}
+        {activeTab === 'intel' && (
+          <>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button className={`btn-sm ${intelSub === 'power' ? 'btn-gold' : ''}`} onClick={() => setIntelSub('power')}>
+                國力軍力統計
+              </button>
+              <button className={`btn-sm ${intelSub === 'diplo' ? 'btn-gold' : ''}`} onClick={() => setIntelSub('diplo')}>
+                九國邦交表
+              </button>
+              <button className={`btn-sm ${intelSub === 'encyclopedia' ? 'btn-gold' : ''}`} onClick={() => setIntelSub('encyclopedia')}>
+                333 將圖鑑
+              </button>
+            </div>
+
+            {intelSub === 'power' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {GAME_DATA.countries.map((co) => {
+                  const sum = getCountrySummary(state, co.id);
+                  const maxScore = 2500;
+                  const pct = Math.min(100, Math.round((sum.powerScore / maxScore) * 100));
+                  const suz = state.countries[co.id]?.suzerainId;
+                  return (
+                    <div key={co.id} className="card" style={{ opacity: sum.cityCount > 0 ? 1 : 0.45 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                        <strong style={{ color: co.accent }}>
+                          {co.name}
+                          {suz ? `（${COUNTRY_META_MAP[suz].short}附庸）` : ''}
+                        </strong>
+                        <span>
+                          {sum.cityCount}城 · {sum.generalCount}將 · {(sum.troops * 100).toLocaleString()}兵
+                        </span>
+                      </div>
+                      <div className="bar-track" style={{ marginTop: 6 }}>
+                        <div className="bar-fill" style={{ width: `${pct}%`, background: co.accent }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {intelSub === 'diplo' && (
+              <div className="card" style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, textAlign: 'center' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ padding: 4, textAlign: 'left' }}>國家</th>
+                      <th>對我狀態</th>
+                      <th>友好度</th>
+                      <th>國都</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {aliveOthers.map((c) => {
+                      const d = state.diplomacy[state.playerCountryId]?.[c.id];
+                      const cap = state.countries[c.id]?.capitalId ?? 0;
+                      const st = d?.status === 1 ? '同盟' : d?.status === 2 ? '交戰' : '中立';
+                      const stColor = d?.status === 1 ? '#82e0aa' : d?.status === 2 ? '#f2a399' : '#b3a48b';
+                      return (
+                        <tr key={c.id} style={{ borderTop: '1px solid #352a1e' }}>
+                          <td style={{ padding: 6, textAlign: 'left', color: c.accent, fontWeight: 700 }}>{c.name}</td>
+                          <td style={{ color: stColor }}>{st}</td>
+                          <td>{d?.relation ?? 50}</td>
+                          <td>
+                            {cap ? (
+                              <button
+                                className="btn-sm"
+                                style={{ padding: '2px 6px', minHeight: 24, fontSize: 11 }}
+                                onClick={() => onSelectCity(cap)}
+                              >
+                                {CITY_STATIC_MAP[cap].name}
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {intelSub === 'encyclopedia' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Search size={16} color="#b3a48b" />
+                  <input
+                    className="form-select-input"
+                    placeholder="搜尋武將姓名（如：孫臏、王詡、白起）..."
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                  />
+                </div>
+                {encyclopediaList.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setInspectGen(g)}
+                    style={{ justifyContent: 'space-between', padding: '6px 8px' }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Portrait generalId={g.id} width={32} />
+                      <span style={{ textAlign: 'left' }}>
+                        <strong>{g.name}</strong>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
+                          {CITY_STATIC_MAP[g.cityId]?.name ?? ''}
+                        </span>
+                      </span>
+                    </span>
+                    <span style={{ fontSize: 12, color: 'var(--accent-gold)' }}>
+                      智{g.zhi} 信{g.xin} 仁{g.ren} 勇{g.yong} 嚴{g.yan}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* PERSONNEL TAB */}
+        {activeTab === 'personnel' && (
+          <>
+            {/* Central court */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>朝廷任免</strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                宰相：<strong style={{ color: '#f2c94c' }}>{state.generals[state.countries[state.playerCountryId].pmId]?.name ?? '虛位'}</strong>
+                {' · '}
+                {OFFICIAL_TITLES.map((t, i) => `${t}：${state.generals[state.countries[state.playerCountryId].officials[i]]?.name ?? '無'}`).join(' · ')}
+              </div>
+              <select
+                className="form-select-input"
+                value={effectivePersGen}
+                onChange={(e) => setPersTargetGen(Number(e.target.value))}
+              >
+                {myGens.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}（{CITY_STATIC_MAP[g.cityId]?.name} · 智{g.zhi} 勇{g.yong} 仁{g.ren}）
+                  </option>
+                ))}
+              </select>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="btn-sm"
+                  onClick={() => {
+                    const r = appointPM(state, effectivePersGen);
+                    onStateChange(r.state, r.message);
+                  }}
+                >
+                  任命宰相
+                </button>
+                {isMine && cityGens.some((g) => g.id === effectivePersGen) && (
+                  <button
+                    className="btn-sm"
+                    onClick={() => {
+                      const r = appointGovernor(state, city.id, effectivePersGen);
+                      onStateChange(r.state, r.message);
+                    }}
+                  >
+                    委任 {cityStat.name} 城守
+                  </button>
+                )}
+                <button
+                  className="btn-sm"
+                  onClick={() => {
+                    const r = exileGeneral(state, effectivePersGen);
+                    onStateChange(r.state, r.message);
+                  }}
+                >
+                  驅逐出境
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <select
+                  className="form-select-input"
+                  value={officialSlot}
+                  onChange={(e) => setOfficialSlot(Number(e.target.value) as 0 | 1 | 2 | 3)}
+                >
+                  {OFFICIAL_TITLES.map((t, idx) => (
+                    <option key={t} value={idx}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn-sm"
+                  style={{ whiteSpace: 'nowrap' }}
+                  onClick={() => {
+                    const r = appointOfficial(state, officialSlot, effectivePersGen);
+                    onStateChange(r.state, r.message);
+                  }}
+                >
+                  委任大官
+                </button>
+              </div>
+            </div>
+
+            {/* Free generals in city */}
+            {isMine && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                  {cityStat.name} 在野賢才（{freeGens.length} 人）
+                </strong>
+                {freeGens.length === 0 ? (
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本城目無在野人士。</span>
+                ) : (
+                  freeGens.map((fg) => (
+                    <div key={fg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Portrait generalId={fg.id} width={32} />
+                        <span style={{ fontSize: 13 }}>
+                          <strong>{fg.name}</strong>
+                          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
+                            智{fg.zhi} 信{fg.xin} 仁{fg.ren} 勇{fg.yong}
+                          </span>
+                        </span>
+                      </span>
+                      <button
+                        className="btn-gold btn-sm"
+                        disabled={cityGens.length === 0}
+                        onClick={() => {
+                          const r = recruitFreeGeneral(state, city.id, fg.id, cityGens[0]?.id ?? 0);
+                          onStateChange(r.state, r.message);
+                        }}
+                      >
+                        禮聘 (20金)
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Prisoners */}
+            {isMine && prisoners.length > 0 && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>在押囚犯</strong>
+                {prisoners.map((p) => (
+                  <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Portrait generalId={p.id} width={32} />
+                      <strong>{p.name}</strong>
+                    </span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        className="btn-gold btn-sm"
+                        onClick={() => {
+                          const r = handlePrisoner(state, city.id, p.id, 'recruit');
+                          onStateChange(r.state, r.message);
+                        }}
+                      >
+                        招降
+                      </button>
+                      <button
+                        className="btn-sm"
+                        onClick={() => {
+                          const r = handlePrisoner(state, city.id, p.id, 'release');
+                          onStateChange(r.state, r.message);
+                        }}
+                      >
+                        釋放
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Quick jump to owned cities */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ color: 'var(--accent-gold)', fontSize: 13 }}>快速切換我國城池（{myCities.length}）</strong>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {myCities.map((mc) => (
+                  <button
+                    key={mc.id}
+                    className={`btn-sm ${mc.id === selectedCityId ? 'btn-gold' : ''}`}
+                    onClick={() => onSelectCity(mc.id)}
+                  >
+                    {CITY_STATIC_MAP[mc.id].name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* SYSTEM TAB */}
+        {activeTab === 'system' && (
+          <>
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>系統設定與備份</strong>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="btn-sm"
+                  onClick={() =>
+                    onStateChange({
+                      ...state,
+                      settings: { ...state.settings, soundEnabled: !state.settings.soundEnabled },
+                    })
+                  }
+                >
+                  音效：{state.settings.soundEnabled ? '開啟' : '關閉'}
+                </button>
+                <button className="btn-sm" onClick={handleExport}>
+                  <Download size={14} /> 匯出 JSON 存檔
+                </button>
+                <input
+                  ref={importRef}
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  onChange={handleImport}
+                />
+                <button className="btn-sm" onClick={() => importRef.current?.click()}>
+                  <Upload size={14} /> 匯入 JSON
+                </button>
+                {!isInstalled && (
+                  <button
+                    className="btn-sm"
+                    onClick={async () => {
+                      const res = await triggerInstall();
+                      if (res !== 'prompted') setShowPwaGuide(true);
+                    }}
+                  >
+                    <Smartphone size={14} /> {canPrompt ? '安裝為手機 App' : 'PWA 安裝教學'}
+                  </button>
+                )}
+                <button className="btn-primary btn-sm" onClick={onReturnTitle}>
+                  返回主畫面
+                </button>
+              </div>
+            </div>
+
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>儲存與讀取進度（10 槽）</strong>
+              {slots.map((s) => (
+                <div
+                  key={s.slot}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '6px 8px',
+                    background: '#17120e',
+                    borderRadius: 5,
+                    border: '1px solid #352a1e',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ fontSize: 12 }}>
+                    <strong>槽位 {s.slot}</strong>{' '}
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {s.occupied
+                        ? `${s.countryName} (${s.cityCount}城) · 前${s.yearBC}年${s.month}月`
+                        : '— 空白 —'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      className="btn-gold btn-sm"
+                      onClick={() => {
+                        saveToSlot(s.slot, state);
+                        setSlotTick((x) => x + 1);
+                        onStateChange(state, `已儲存至槽位 ${s.slot}！`);
+                      }}
+                    >
+                      存檔
+                    </button>
+                    {s.occupied && (
+                      <>
+                        <button
+                          className="btn-sm"
+                          onClick={() => {
+                            const st = loadFromSlot(s.slot);
+                            if (st) onStateChange(st, `已讀取槽位 ${s.slot}！`);
+                          }}
+                        >
+                          讀取
+                        </button>
+                        <button
+                          className="btn-sm"
+                          onClick={() => {
+                            deleteSlot(s.slot);
+                            setSlotTick((x) => x + 1);
+                          }}
+                          title="刪除"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* General Inspector Modal */}
+      {inspectGen && (
+        <div className="modal-backdrop" onClick={() => setInspectGen(null)}>
+          <div className="modal-box" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-body" style={{ padding: 12 }}>
+              <OfficerCard general={inspectGen} onClose={() => setInspectGen(null)} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showPwaGuide && <PWAInstallModal onClose={() => setShowPwaGuide(false)} />}
+    </div>
+  );
+};
