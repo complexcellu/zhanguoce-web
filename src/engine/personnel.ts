@@ -130,8 +130,8 @@ export function recruitFreeGeneral(
   if (!target || target.cityId !== cityId || target.status !== 3) {
     return { state, message: '該名賢才不在本城在野名單中。', success: false };
   }
-  if (!recruiter || recruiter.cityId !== cityId || recruiter.status > 2) {
-    return { state, message: '請指派同城武將前往禮聘。', success: false };
+  if (!recruiter || state.cities[recruiter.cityId]?.owner !== playerId || recruiter.status > 2) {
+    return { state, message: '請指派我國在朝武將前往禮聘。', success: false };
   }
   if (recruiter.acted) {
     return { state, message: `${recruiter.name} 本月已行動完畢。`, success: false };
@@ -228,9 +228,13 @@ export function handlePrisoner(
   if (getCityGenerals(state, cityId).length >= 20) {
     return { state, message: '該城已容納不下!!（上限 20 將）' };
   }
-  // Exact 1992 check against city governor: gov.ren > p.ren || gov.zhi > p.zhi || p.loyalty <= 30
+  // Exact 1992 WS.EXE (0x287db..0x28825) checks player's PM (plus city governor / loyalty <= 30)
+  const pmId = state.countries[playerId]?.pmId ?? 0;
+  const pm = pmId > 0 ? state.generals[pmId] : undefined;
   const gov = state.generals[city.governorId];
-  const success = (gov ? gov.ren > p.ren || gov.zhi > p.zhi : false) || p.loyalty <= 30;
+  const pmWins = !!pm && pm.status <= 2 && (pm.ren > p.ren || pm.zhi > p.zhi);
+  const govWins = !!gov && gov.status <= 2 && (gov.ren > p.ren || gov.zhi > p.zhi);
+  const success = pmWins || govWins || p.loyalty <= 30;
   if (success) {
     const newLoyalty = Math.max(10, Math.min(99, 100 - p.loyalty));
     const next: GameState = {

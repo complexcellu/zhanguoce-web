@@ -206,7 +206,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const firstUnactedCityGen = cityGens.find((g) => !g.acted)?.id ?? cityGens[0]?.id ?? 0;
   const firstUnactedMyGen = myGens.find((g) => !g.acted)?.id ?? myGens[0]?.id ?? 0;
   const sortedEnvoys = myGens;
-  const sortedRecruiters = cityGens;
+  const sortedRecruiters = myGens;
 
   const myCo = state.countries[state.playerCountryId];
   const capitalId = myCo?.capitalId ?? 0;
@@ -220,9 +220,9 @@ export const CityPanel: React.FC<CityPanelProps> = ({
     : (capitalGens[0]?.id ?? 0);
   const effectivePersGenObj = state.generals[effectivePersGen];
   const isPersGenPm = !!effectivePersGen && effectivePersGen === myCo?.pmId;
-  const effectiveRecruiterId = cityGens.some((g) => g.id === recruiterId)
+  const effectiveRecruiterId = myGens.some((g) => g.id === recruiterId)
     ? recruiterId
-    : firstUnactedCityGen;
+    : firstUnactedMyGen;
   const effectiveRecruiter = state.generals[effectiveRecruiterId];
   const effectiveMilGenObj = state.generals[effectiveMilGen];
   const effectiveEnvoyObj = state.generals[effectiveEnvoy];
@@ -1286,9 +1286,9 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                   </div>
                 </div>
 
-                {freeGens.length > 0 && cityGens.length > 0 && (
+                {freeGens.length > 0 && myGens.length > 0 && (
                   <label style={{ fontSize: 12 }}>
-                    派遣禮聘使者（同城未行動將領）
+                    派遣禮聘使者（全國未行動將領皆可）
                     <select
                       className="form-select-input"
                       value={effectiveRecruiterId}
@@ -1296,7 +1296,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     >
                       {sortedRecruiters.map((g) => (
                         <option key={g.id} value={g.id}>
-                          {g.name}（智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
+                          {g.name}（{CITY_STATIC_MAP[g.cityId]?.name ?? ''} · 智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
                         </option>
                       ))}
                     </select>
@@ -1334,7 +1334,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                         </span>
                         <button
                           className="btn-gold btn-sm"
-                          disabled={cityGens.length === 0 || !effectiveRecruiter || !!effectiveRecruiter.acted}
+                          disabled={myGens.length === 0 || !effectiveRecruiter || !!effectiveRecruiter.acted}
                           onClick={() => {
                             const r = recruitFreeGeneral(state, city.id, fg.id, effectiveRecruiterId);
                             onStateChange(r.state, r.message);
