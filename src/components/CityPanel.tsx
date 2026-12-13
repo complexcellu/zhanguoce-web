@@ -1452,21 +1452,6 @@ export const CityPanel: React.FC<CityPanelProps> = ({
               </div>
             )}
 
-            {/* Quick jump to owned cities */}
-            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <strong style={{ color: 'var(--accent-gold)', fontSize: 13 }}>快速切換我國城池（{myCities.length}）</strong>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                {myCities.map((mc) => (
-                  <button
-                    key={mc.id}
-                    className={`btn-sm ${mc.id === selectedCityId ? 'btn-gold' : ''}`}
-                    onClick={() => onSelectCity(mc.id)}
-                  >
-                    {CITY_STATIC_MAP[mc.id].name}
-                  </button>
-                ))}
-              </div>
-            </div>
           </>
         )}
 
