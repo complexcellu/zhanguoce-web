@@ -180,6 +180,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           background: '#17120e',
           borderBottom: '1px solid var(--border-bronze)',
           flexWrap: 'wrap',
+          flexShrink: 0,
         }}
       >
         <div style={{ display: 'flex', gap: 4 }}>
@@ -231,6 +232,8 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       {/* Scrollable/Zoomable 1992 Flood-Filled Map */}
       <div
         style={{
+          minHeight: 0,
+          width: '100%',
           overflow: 'auto',
           background: '#100d0a',
         }}
@@ -370,6 +373,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           borderTop: '1px solid var(--border-bronze)',
           background: '#17120e',
           fontSize: 11,
+          flexShrink: 0,
         }}
       >
         {GAME_DATA.countries.map((co) => {

@@ -177,8 +177,17 @@ button:disabled {
   }
 
   .main-workspace.workspace-strategic {
+    grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);
     align-items: stretch;
+  }
+
+  .main-workspace.workspace-strategic > .side-pane {
+    height: auto;
+  }
+
+  .strategic-map-pane {
+    max-height: 46dvh;
   }
 }
 
