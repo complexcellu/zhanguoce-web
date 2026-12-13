@@ -17,14 +17,34 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
     if (ownedCities.length === 0) continue;
 
     // 1. Ensure PM, officials & governors are appointed
-    const countryGens = getCountryGenerals(cur, cid);
-    if (countryGens.length > 0 && (!co.pmId || cur.generals[co.pmId]?.status > 2)) {
-      const bestPm = countryGens.slice().sort((a, b) => b.zhi - a.zhi)[0];
-      cur = {
-        ...cur,
-        generals: { ...cur.generals, [bestPm.id]: { ...bestPm, status: 0, cityId: co.capitalId } },
-        countries: { ...cur.countries, [cid]: { ...co, pmId: bestPm.id } },
-      };
+    let countryGens = getCountryGenerals(cur, cid);
+    if (countryGens.length > 0) {
+      let coCopy = { ...co };
+      let changed = false;
+      if (!coCopy.pmId || cur.generals[coCopy.pmId]?.status > 2) {
+        const bestPm = countryGens.slice().sort((a, b) => b.zhi - a.zhi)[0];
+        cur = {
+          ...cur,
+          generals: { ...cur.generals, [bestPm.id]: { ...bestPm, status: 0, cityId: coCopy.capitalId } },
+        };
+        coCopy.pmId = bestPm.id;
+        changed = true;
+      }
+      const offCopy = [...coCopy.officials] as [number, number, number, number];
+      for (let s = 0; s < 4; s++) {
+        const curOff = offCopy[s];
+        if (!curOff || cur.generals[curOff]?.status > 2) {
+          const sorted = countryGens.slice().sort((a, b) => (s === 0 ? b.yong - a.yong : b.zhi - a.zhi));
+          if (sorted[0]) {
+            offCopy[s] = sorted[0].id;
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        coCopy.officials = offCopy;
+        cur = { ...cur, countries: { ...cur.countries, [cid]: coCopy } };
+      }
     }
 
     // 2. City-level AI: recruit free generals, recruit troops, build chariots, repair walls
@@ -119,14 +139,17 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
         for (const nid of CITY_STATIC_MAP[city.id].neighbors) {
           const nCity = cur.cities[nid];
           if (!nCity || nCity.owner === cid) continue;
-          const rel = cur.diplomacy[cid]?.[nCity.owner];
+          const targetOwner = nCity.owner;
+          const rel = cur.diplomacy[cid]?.[targetOwner];
           if (rel?.status === 1) continue; // Don't attack allies
+          if (co.suzerainId === targetOwner || cur.countries[targetOwner]?.suzerainId === cid) continue;
 
           const defTroops = getCityGenerals(cur, nid).reduce((s, g) => s + g.troops, 0);
           const ratio = atkTroops / Math.max(10, defTroops + nCity.wall * 0.25);
-          const isAtWar = rel?.status === 2 ? 1.4 : 1.0;
-          if (ratio * isAtWar > 1.35) {
-            const score = ratio * isAtWar + (myPower > getCountrySummary(cur, nCity.owner).powerScore ? 0.3 : 0);
+          // DS:0x0642 affinity weight: 1.6 at war, 0.7 if friendly >= 75, 1.0 neutral
+          const diploWeight = rel?.status === 2 ? 1.6 : (rel?.relation ?? 50) >= 75 ? 0.7 : 1.0;
+          if (ratio * diploWeight > 1.35) {
+            const score = ratio * diploWeight + (myPower > getCountrySummary(cur, targetOwner).powerScore ? 0.3 : 0);
             if (!bestAttack || score > bestAttack.score) {
               bestAttack = { from: city.id, to: nid, gens: chosen.map((g) => g.id), score };
             }

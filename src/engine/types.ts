@@ -13,6 +13,7 @@ export interface CountryMeta {
   title: string;
   color: string;
   accent: string;
+  egaColor: string;
   poem: string[];
 }
 
@@ -28,6 +29,8 @@ export interface CityStatic {
   name: string;
   x: number;
   y: number;
+  seedX: number;
+  seedY: number;
   maxWall: number;
   neighbors: number[];
   battleMap: number[][]; // 14 rows x 15 cols (terrain 1..9)
@@ -66,6 +69,7 @@ export interface CityState {
   wall: number;
   adminMode: number; // 0=中央接管, 1=地方自治
   governorId: number;
+  budget?: number;
   budgets: CityBudgets;
 }
 
@@ -87,6 +91,7 @@ export interface GeneralState {
   chariots: number;    // 0..100
   weaponRate: number;  // 0..100
   formations: number[]; // length 8
+  power?: number;
   ageYears: number;
 }
 

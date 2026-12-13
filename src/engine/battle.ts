@@ -327,6 +327,51 @@ export function setUnitStance(battle: BattleState, unitUid: string, stance: Tact
   };
 }
 
+/**
+ * 1992 WS.EXE (0x18b05..0x18d55) 五項戰場戰力優勢比較公式
+ * 兵力/20 + (訓練+武裝)/12 + 武將能力 + 地形加成 + 陣法最高熟練度（集火主帥×2）
+ */
+export function calcCombatAdvantage(
+  state: GameState,
+  battle: BattleState,
+  atk: BattleUnit,
+  def: BattleUnit
+): { atkScore: number; defScore: number; advantage: number } {
+  const atkGen = state.generals[atk.generalId];
+  const defGen = state.generals[def.generalId];
+  const atkForm = atk.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
+  const defForm = def.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
+
+  const atkMaxForm = atkGen ? Math.max(atkGen.formations[atkForm] ?? 0, ...atkGen.formations) : 1;
+  const defMaxForm = defGen ? Math.max(defGen.formations[defForm] ?? 0, ...defGen.formations) : 1;
+
+  const atkTerrain = battle.map[atk.row]?.[atk.col] ?? 1;
+  const defTerrain = battle.map[def.row]?.[def.col] ?? 1;
+  const atkTerrVal = Math.round((TERRAIN_META[atkTerrain]?.defBonus ?? 0) / 10);
+  const defTerrVal = Math.round((TERRAIN_META[defTerrain]?.defBonus ?? 0) / 10);
+  const wallVal = defTerrain === 6 ? Math.round(battle.wallHp / 18) : 0;
+
+  let atkScore =
+    Math.floor(atk.troops / 20) +
+    Math.floor((atk.training + atk.weaponRate) / 12) +
+    Math.floor(((atkGen?.yong ?? 60) + (atkGen?.yan ?? 60)) / 22) +
+    atkTerrVal +
+    atkMaxForm;
+
+  const defScore =
+    Math.floor(def.troops / 20) +
+    Math.floor((def.training + def.weaponRate) / 12) +
+    Math.floor(((defGen?.yong ?? 55) + (defGen?.zhi ?? 55)) / 22) +
+    defTerrVal +
+    wallVal +
+    defMaxForm;
+
+  if (def.roleIndex === 2) {
+    atkScore = Math.round(atkScore * 1.25);
+  }
+  return { atkScore, defScore, advantage: atkScore - defScore };
+}
+
 export function attackBattleUnit(
   state: GameState,
   battle: BattleState,
@@ -347,14 +392,16 @@ export function attackBattleUnit(
   const terrain = battle.map[def.row][def.col];
   const terrBonus = TERRAIN_META[terrain]?.defBonus ?? 0;
   const wallBonus = terrain === 6 ? Math.round(battle.wallHp * 0.28) : 0;
+  const { advantage } = calcCombatAdvantage(state, battle, atk, def);
+  const advMul = clamp(1 + advantage * 0.025, 0.55, 1.75);
 
-  // Authentic factors: troops/20, (training+weaponRate)/12, officer yong/zhi/yan, formation & stance
   const atkBase =
     (atk.troops / 20 + 2.5) *
     (0.75 + (atk.training + atk.weaponRate) / 240) *
     (0.75 + ((atkGen?.yong ?? 60) * 0.6 + (atkGen?.yan ?? 60) * 0.4) / 220) *
     (1 + atkFormLvl * 0.07) *
-    STANCE_META[atk.stance].atkMod;
+    STANCE_META[atk.stance].atkMod *
+    advMul;
 
   const defBase =
     (0.8 + (def.training + def.weaponRate) / 260) *
@@ -645,6 +692,7 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
     }
 
     targetCity.owner = b.attackerCountryId;
+    targetCity.adminMode = b.attackerCountryId === state.playerCountryId ? 0 : 1;
     targetCity.wall = Math.max(10, b.wallHp);
     targetCity.governorId = newGovId;
     targetCity.support = Math.max(25, targetCity.support - 10);

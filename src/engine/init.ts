@@ -14,8 +14,11 @@ export function createNewGame(scenarioId: number, playerCountryId: number): Game
 
   const cities: Record<number, CityState> = {};
   for (const c of scen.cities) {
+    const initBudget = c.budget ?? Math.max(10, Math.floor(c.gold / 8));
     cities[c.id] = {
       ...c,
+      adminMode: c.owner === playerCountryId ? 0 : 1,
+      budget: initBudget,
       budgets: {
         support: 4,
         training: 4,
@@ -47,6 +50,7 @@ export function createNewGame(scenarioId: number, playerCountryId: number): Game
       chariots: g.chariots,
       weaponRate: g.weaponRate,
       formations: [...g.formations],
+      power: g.power ?? 50,
       ageYears: Math.max(0, base.appearYearBC - scen.yearBC),
     };
   }

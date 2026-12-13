@@ -23,9 +23,10 @@ import {
 import { performDiplomacy, type DiplomacyAction } from '../engine/diplomacy';
 import {
   buyGrain,
+  calculateDomesticForecast,
   moveCapital,
   sellGrain,
-  setDomesticBudget,
+  setCityBudget,
   toggleAdminMode,
 } from '../engine/domestic';
 import {
@@ -57,7 +58,7 @@ import {
   loadFromSlot,
   saveToSlot,
 } from '../engine/storage';
-import type { CityBudgets, GameState, GeneralState } from '../engine/types';
+import type { GameState, GeneralState } from '../engine/types';
 import { OfficerCard } from './OfficerCard';
 import { Portrait } from './Portrait';
 import { PWAInstallModal, usePWAInstall } from './PWAInstallBanner';
@@ -126,11 +127,13 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const [moveGrain, setMoveGrain] = useState<number>(0);
   const [moveSelGens, setMoveSelGens] = useState<number[]>([]);
 
-  // Domestic state
-  const [budgetDraft, setBudgetDraft] = useState<CityBudgets>(city.budgets);
+  // Domestic state (1992 single monthly budget)
+  const [budgetValue, setBudgetValue] = useState<number>(
+    city.budget ?? Math.max(10, Math.floor(city.gold / 8))
+  );
   const [grainQty, setGrainQty] = useState<number>(20);
   React.useEffect(() => {
-    setBudgetDraft(city.budgets);
+    setBudgetValue(city.budget ?? Math.max(10, Math.floor(city.gold / 8)));
     const cg = getCityGenerals(state, selectedCityId);
     setMilGenId(cg[0]?.id ?? 0);
     setTransToId(cg[1]?.id ?? cg[0]?.id ?? 0);
@@ -156,6 +159,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
   // Personnel state
   const [persTargetGen, setPersTargetGen] = useState<number>(myGens[0]?.id ?? 0);
+  const [govPickId, setGovPickId] = useState<number>(city.governorId || cityGens[0]?.id || 0);
   const [officialSlot, setOfficialSlot] = useState<0 | 1 | 2 | 3>(0);
 
   // Intel state
@@ -171,6 +175,26 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const effectiveMilGen = cityGens.some((g) => g.id === milGenId) ? milGenId : (cityGens[0]?.id ?? 0);
   const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : (myGens[0]?.id ?? 0);
   const effectivePersGen = myGens.some((g) => g.id === persTargetGen) ? persTargetGen : (myGens[0]?.id ?? 0);
+  const effectiveGovPick = cityGens.some((g) => g.id === govPickId)
+    ? govPickId
+    : (city.governorId && cityGens.some((g) => g.id === city.governorId)
+        ? city.governorId
+        : (cityGens[0]?.id ?? 0));
+
+  const previewState: GameState = useMemo(
+    () => ({
+      ...state,
+      cities: {
+        ...state.cities,
+        [city.id]: { ...city, budget: budgetValue },
+      },
+    }),
+    [state, city, budgetValue]
+  );
+  const forecast = useMemo(
+    () => calculateDomesticForecast(previewState, city.id),
+    [previewState, city.id]
+  );
 
   const neighborEnemyCities = cityStat.neighbors
     .map((id) => state.cities[id])
@@ -251,6 +275,15 @@ export const CityPanel: React.FC<CityPanelProps> = ({
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               城守：{gov ? gov.name : '虛位'}
             </span>
+            {isMine && (
+              <button
+                className="btn-sm"
+                style={{ minHeight: 24, padding: '2px 8px', fontSize: 11 }}
+                onClick={() => onChangeTab('personnel')}
+              >
+                更換城守
+              </button>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 10, fontSize: 12, color: 'var(--text-muted)', marginTop: 4, flexWrap: 'wrap' }}>
             <span>兵 <strong style={{ color: '#ece2ce' }}>{cityGens.reduce((s, g) => s + g.troops, 0) * 100}</strong></span>
@@ -527,7 +560,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
           </>
         )}
 
-        {/* DOMESTIC TAB */}
+        {/* DOMESTIC TAB (Authentic 1992 Budget + 施政報告書) */}
         {activeTab === 'domestic' && (
           <>
             {!isMine ? (
@@ -537,42 +570,113 @@ export const CityPanel: React.FC<CityPanelProps> = ({
             ) : (
               <>
                 <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>內政預算（每月自動執行）</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                      內政預算（{city.adminMode === 0 ? '中央接管' : '地方自治'}）
+                    </strong>
                     <span style={{ fontSize: 12, color: '#f2c94c' }}>
-                      合計 {budgetDraft.support + budgetDraft.training + budgetDraft.agriculture + budgetDraft.commerce + budgetDraft.flood} 金/月
+                      本月實際撥款：{forecast.effBudget} 金
                     </span>
                   </div>
-                  {(
-                    [
-                      ['support', '民心支持'],
-                      ['training', '軍隊訓練'],
-                      ['agriculture', '農業開發'],
-                      ['commerce', '市鎮商業'],
-                      ['flood', '防洪建設'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <div key={key} style={{ display: 'grid', gridTemplateColumns: '74px 1fr 36px', gap: 8, alignItems: 'center', fontSize: 13 }}>
-                      <span>{label}</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={25}
-                        value={budgetDraft[key]}
-                        onChange={(e) => setBudgetDraft({ ...budgetDraft, [key]: Number(e.target.value) })}
-                      />
-                      <strong style={{ textAlign: 'right', color: 'var(--accent-gold)' }}>{budgetDraft[key]}</strong>
+
+                  {city.adminMode === 0 ? (
+                    <>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 48px', gap: 8, alignItems: 'center' }}>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(10, Math.min(120, city.gold))}
+                          value={Math.min(budgetValue, Math.max(10, Math.min(120, city.gold)))}
+                          onChange={(e) => setBudgetValue(Number(e.target.value))}
+                        />
+                        <strong style={{ textAlign: 'right', color: 'var(--accent-gold)' }}>{budgetValue}</strong>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {[10, 20, 40, 60].map((v) => (
+                          <button
+                            key={v}
+                            className="btn-sm"
+                            style={{ minHeight: 28, padding: '2px 8px', fontSize: 12 }}
+                            onClick={() => setBudgetValue(Math.min(city.gold, v))}
+                          >
+                            {v}金
+                          </button>
+                        ))}
+                        <button
+                          className="btn-gold btn-sm"
+                          style={{ marginLeft: 'auto' }}
+                          onClick={() => {
+                            const r = setCityBudget(state, city.id, budgetValue);
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          核定預算
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      地方自治中：由城守「{forecast.govName}」（智 {forecast.govZhi}）每月自動提撥 智÷3 = {forecast.effBudget} 金治城，並自動平衡金糧與徵兵。
                     </div>
-                  ))}
-                  <button
-                    className="btn-gold btn-sm"
-                    onClick={() => {
-                      const r = setDomesticBudget(state, city.id, budgetDraft);
-                      onStateChange(r.state, r.message);
-                    }}
-                  >
-                    核定本月預算
-                  </button>
+                  )}
+                </div>
+
+                {/* 施政報告書 */}
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>〈預期本月施政報告書〉</strong>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      宰相 {forecast.pmName}(智{forecast.pmZhi}) · 城守 {forecast.govName}(月忠{forecast.loyaltyDelta >= 0 ? `+${forecast.loyaltyDelta}` : forecast.loyaltyDelta})
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 6px', background: '#17120e', borderRadius: 4 }}>
+                    <span>民心支持趨勢</span>
+                    <strong style={{ color: forecast.supportDelta > 0 ? '#82e0aa' : forecast.supportDelta < 0 ? '#f2a399' : '#b3a48b' }}>
+                      {forecast.supportTrend}（{forecast.supportDelta >= 0 ? `+${forecast.supportDelta}` : forecast.supportDelta}）
+                    </strong>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {forecast.ministries.map((m) => {
+                      const trendColor =
+                        m.delta > 5
+                          ? '#f2c94c'
+                          : m.delta > 0
+                          ? '#82e0aa'
+                          : m.delta === 0
+                          ? '#b3a48b'
+                          : '#f2a399';
+                      return (
+                        <div
+                          key={m.slotIndex}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: '64px 1fr 56px 70px',
+                            gap: 6,
+                            alignItems: 'center',
+                            fontSize: 12,
+                            padding: '5px 6px',
+                            background: '#17120e',
+                            borderRadius: 4,
+                            border: '1px solid #352a1e',
+                          }}
+                        >
+                          <strong style={{ color: '#ece2ce' }}>{m.areaLabel}</strong>
+                          <span style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {m.officialTitle} {m.officialName} ({m.weightPct}%)
+                          </span>
+                          <span style={{ color: '#d4af37', textAlign: 'right' }}>{m.budgetShare}金</span>
+                          <strong style={{ color: trendColor, textAlign: 'right' }}>
+                            {m.trend}
+                          </strong>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    註：每年 <strong>3 月</strong> 全國商業徵稅（商業×3 金）；<strong>9 月</strong> 全國農業收成（農業×3 糧）。
+                  </div>
                 </div>
 
                 <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -843,9 +947,61 @@ export const CityPanel: React.FC<CityPanelProps> = ({
         {/* PERSONNEL TAB */}
         {activeTab === 'personnel' && (
           <>
+            {/* Dedicated City Governor Assignment Card */}
+            {isMine && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderColor: 'var(--border-gold)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                    委任 {cityStat.name} 城守
+                  </strong>
+                  <span style={{ fontSize: 12, color: '#f2c94c' }}>
+                    現任：{gov ? gov.name : '虛位'}
+                  </span>
+                </div>
+                {cityGens.length === 0 ? (
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    本城目前無在朝武將，請先從鄰城「移動軍隊」調派將領或登庸在野賢才。
+                  </span>
+                ) : (
+                  <>
+                    <select
+                      className="form-select-input"
+                      value={effectiveGovPick}
+                      onChange={(e) => setGovPickId(Number(e.target.value))}
+                    >
+                      {cityGens.map((g) => {
+                        const loyD = Math.floor(g.zhi / 10) - 4;
+                        const tags = [
+                          g.zhi >= 90 ? '豐倉' : '',
+                          g.yong >= 90 ? '強軍' : '',
+                          g.ren >= 90 ? '開發' : '',
+                        ]
+                          .filter(Boolean)
+                          .join('/');
+                        return (
+                          <option key={g.id} value={g.id}>
+                            {g.name}（智{g.zhi} 勇{g.yong} 仁{g.ren} · 月忠{loyD >= 0 ? `+${loyD}` : loyD}{tags ? ` · ${tags}` : ''}）
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <button
+                      className="btn-gold btn-sm"
+                      onClick={() => {
+                        const r = appointGovernor(state, city.id, effectiveGovPick);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      確認委任 {state.generals[effectiveGovPick]?.name ?? ''} 為 {cityStat.name} 城守
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Central court */}
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>朝廷任免</strong>
+              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>朝廷任免（宰相與四大官）</strong>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 宰相：<strong style={{ color: '#f2c94c' }}>{state.generals[state.countries[state.playerCountryId].pmId]?.name ?? '虛位'}</strong>
                 {' · '}
@@ -858,7 +1014,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
               >
                 {myGens.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.name}（{CITY_STATIC_MAP[g.cityId]?.name} · 智{g.zhi} 勇{g.yong} 仁{g.ren}）
+                    {g.name}（{CITY_STATIC_MAP[g.cityId]?.name} · 智{g.zhi} 信{g.xin} 勇{g.yong} 權{g.power ?? 50}）
                   </option>
                 ))}
               </select>
@@ -872,17 +1028,6 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                 >
                   任命宰相
                 </button>
-                {isMine && cityGens.some((g) => g.id === effectivePersGen) && (
-                  <button
-                    className="btn-sm"
-                    onClick={() => {
-                      const r = appointGovernor(state, city.id, effectivePersGen);
-                      onStateChange(r.state, r.message);
-                    }}
-                  >
-                    委任 {cityStat.name} 城守
-                  </button>
-                )}
                 <button
                   className="btn-sm"
                   onClick={() => {

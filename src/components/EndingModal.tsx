@@ -28,6 +28,18 @@ export const EndingModal: React.FC<EndingModalProps> = ({
           </strong>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <img
+            src="./assets/scene_2.png"
+            alt="天下統一"
+            style={{
+              width: '100%',
+              maxHeight: 150,
+              objectFit: 'cover',
+              borderRadius: 6,
+              border: '1px solid var(--border-bronze)',
+              imageRendering: 'pixelated',
+            }}
+          />
           <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>
             西元前 {yearBC} 年 {month} 月 · {co.title} 兼併六合，成就千秋帝業！
           </div>

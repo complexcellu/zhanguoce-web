@@ -8,8 +8,9 @@ import argparse
 import json
 import os
 import struct
+from collections import deque
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 DEFAULT_SRC = (
     "/home/yuanping/.gemini/antigravity/brain/"
@@ -223,13 +224,109 @@ def build_title_and_icons(ws_dir: Path, pal: list[tuple[int, int, int]], public_
         print(f"Generated {icon_out} ({icon.size})")
 
 
-def extract_game_data(ws_dir: Path, out_json: Path) -> None:
+def decode_indices_4plane(chunk: bytes, bw: int, rows: int) -> list[list[int]]:
+    grid = [[0] * (bw * 8) for _ in range(rows)]
+    psize = bw * rows
+    for y in range(rows):
+        for bx in range(bw):
+            b0 = chunk[0 * psize + y * bw + bx]
+            b1 = chunk[1 * psize + y * bw + bx]
+            b2 = chunk[2 * psize + y * bw + bx]
+            b3 = chunk[3 * psize + y * bw + bx]
+            for bit in range(8):
+                m = 1 << (7 - bit)
+                grid[y][bx * 8 + bit] = (
+                    (1 if (b0 & m) else 0)
+                    | ((1 if (b1 & m) else 0) << 1)
+                    | ((1 if (b2 & m) else 0) << 2)
+                    | ((1 if (b3 & m) else 0) << 3)
+                )
+    return grid
+
+
+def build_world_map_and_scenes(
+    ws_dir: Path,
+    pal: list[tuple[int, int, int]],
+    seed_x: list[int],
+    seed_y: list[int],
+    public_dir: Path,
+) -> None:
+    d1 = (ws_dir / "WS1.KCU").read_bytes()
+    g0 = decode_indices_4plane(d1[114 + 4 : 114 + 4 + 40 * 350 * 4], 40, 350)
+    g1 = decode_indices_4plane(d1[56118 + 4 : 56118 + 4 + 40 * 350 * 4], 40, 350)
+    full = [g0[y] + g1[y] for y in range(350)]
+
+    # Crop exact map viewport: x in [0, 465), y in [39, 238) -> 465x199
+    x0, y0, w, h = 0, 39, 465, 199
+    mask_grid = [[0] * w for _ in range(h)]
+    for cid in range(1, 41):
+        sx, sy = seed_x[cid], seed_y[cid]
+        q = deque([(sx, sy)])
+        cnt = 0
+        while q:
+            x, y = q.popleft()
+            if x < x0 or x >= x0 + w or y < y0 or y >= y0 + h:
+                continue
+            mx, my = x - x0, y - y0
+            if mask_grid[my][mx] != 0 or full[y][x] == 0:
+                continue
+            mask_grid[my][mx] = cid
+            cnt += 1
+            q.append((x + 1, y))
+            q.append((x - 1, y))
+            q.append((x, y + 1))
+            q.append((x, y - 1))
+        assert 100 <= cnt <= 5000, f"Province {cid} unexpected fill count {cnt}"
+
+    mask_im = Image.new("L", (w, h), 0)
+    mask_px = mask_im.load()
+    base_im = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    base_px = base_im.load()
+    for my in range(h):
+        for mx in range(w):
+            cid = mask_grid[my][mx]
+            mask_px[mx, my] = cid
+            c_idx = full[y0 + my][x0 + mx]
+            if cid > 0 and c_idx == 15:
+                base_px[mx, my] = (0, 0, 0, 0)
+            else:
+                r, g, b = pal[c_idx]
+                base_px[mx, my] = (r, g, b, 255)
+
+    assets_dir = public_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    mask_im.save(assets_dir / "map_mask.png", optimize=True)
+    base_im.save(assets_dir / "map_base.png", optimize=True)
+    print(f"Generated map_mask.png & map_base.png ({w}x{h})")
+
+    # Decode 5 256-color VGA scenes from WS4.KCU (320x120 each)
+    d4 = (ws_dir / "WS4.KCU").read_bytes()
+    off = 0x1E
+    for k in range(5):
+        sw, sh = struct.unpack_from("<HH", d4, off)
+        off += 4
+        sim = Image.new("RGB", (sw, sh))
+        spx = sim.load()
+        for sy in range(sh):
+            for sx in range(sw):
+                spx[sx, sy] = pal[d4[off + sy * sw + sx]]
+        off += sw * sh
+        sim.save(assets_dir / f"scene_{k}.png", optimize=True)
+    print("Generated scene_0..4.png (320x120)")
+
+
+def extract_game_data(ws_dir: Path, pal: list[tuple[int, int, int]], public_dir: Path, out_json: Path) -> None:
     exe = (ws_dir / "WS.EXE").read_bytes()
     hdr_size = struct.unpack_from("<H", exe, 8)[0] * 16
     ds = exe[hdr_size + 0x3DD40 :]
 
     city_map = list(ds[0x0FF2 : 0x0FF2 + 13])
     gen_map = list(ds[0x0FFF : 0x0FFF + 16])
+    country_ega_idx = list(ds[0x0878 : 0x0878 + 10])
+    seed_x = [struct.unpack_from("<H", ds, 0x07C6 + i * 2)[0] for i in range(41)]
+    seed_y = [struct.unpack_from("<H", ds, 0x0816 + i * 2)[0] for i in range(41)]
+
+    build_world_map_and_scenes(ws_dir, pal, seed_x, seed_y, public_dir)
 
     # Adjacency table (41 x 9 bytes at DS:0x00dc)
     adj_table: dict[int, list[int]] = {}
@@ -271,6 +368,8 @@ def extract_game_data(ws_dir: Path, out_json: Path) -> None:
             "name": CITY_NAMES[cid],
             "x": int(x),
             "y": int(y),
+            "seedX": int(seed_x[cid]),
+            "seedY": int(seed_y[cid] - 39),
             "maxWall": max_wall[cid],
             "neighbors": adj_table[cid],
             "battleMap": battle_map,
@@ -314,6 +413,7 @@ def extract_game_data(ws_dir: Path, out_json: Path) -> None:
             rec = [0] * 19
             for k in range(13):
                 rec[city_map[k]] = r16()
+            raw_budget = rec[18]
             cities_state.append({
                 "id": cid,
                 "owner": rec[0],
@@ -327,6 +427,7 @@ def extract_game_data(ws_dir: Path, out_json: Path) -> None:
                 "wall": rec[13],
                 "adminMode": rec[14],
                 "governorId": rec[16],
+                "budget": raw_budget if raw_budget > 0 else max(10, rec[6] // 8),
             })
 
         generals_state = []
@@ -352,6 +453,7 @@ def extract_game_data(ws_dir: Path, out_json: Path) -> None:
                 "chariots": chariots,
                 "weaponRate": weapon_rate,
                 "formations": rec[17:25],
+                "power": rec[16],
             })
 
         countries_state = []
@@ -387,8 +489,17 @@ def extract_game_data(ws_dir: Path, out_json: Path) -> None:
             "diplomacy": diplomacy,
         })
 
+    countries_out = []
+    for c in COUNTRIES:
+        r, g, b = pal[country_ega_idx[c["id"]]]
+        countries_out.append({
+            **c,
+            "egaColor": f"#{r:02x}{g:02x}{b:02x}",
+            "poem": ENDING_POEMS[c["id"]],
+        })
+
     payload = {
-        "countries": [{**c, "poem": ENDING_POEMS[c["id"]]} for c in COUNTRIES],
+        "countries": countries_out,
         "formations": formation_grids,
         "citiesStatic": cities_static,
         "generalsBase": generals_base,
@@ -411,7 +522,7 @@ def main() -> None:
 
     build_portraits(ws_dir, pal, root / "public" / "assets" / "portraits.png")
     build_title_and_icons(ws_dir, pal, root / "public")
-    extract_game_data(ws_dir, root / "src" / "data" / "gameData.json")
+    extract_game_data(ws_dir, pal, root / "public", root / "src" / "data" / "gameData.json")
 
 
 if __name__ == "__main__":

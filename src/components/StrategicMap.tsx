@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Crown, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Crown, Eye, EyeOff, Palette, ZoomIn, ZoomOut } from 'lucide-react';
 import { CITY_STATIC_MAP, COUNTRY_META_MAP, GAME_DATA } from '../engine/data';
 import { getCityGenerals } from '../engine/init';
 import type { GameState } from '../engine/types';
@@ -10,28 +10,124 @@ interface StrategicMapProps {
   onSelectCity: (cityId: number) => void;
 }
 
+const MAP_W = 465;
+const MAP_H = 199;
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+}
+
 export const StrategicMap: React.FC<StrategicMapProps> = ({
   state,
   selectedCityId,
   onSelectCity,
 }) => {
   const [zoom, setZoom] = useState(1);
+  const [classicPalette, setClassicPalette] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
+  const [assetsReady, setAssetsReady] = useState(false);
 
-  // Build unique edges between cities
-  const edges = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{ from: number; to: number }> = [];
-    for (const c of GAME_DATA.citiesStatic) {
-      for (const n of c.neighbors) {
-        const key = c.id < n ? `${c.id}-${n}` : `${n}-${c.id}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          list.push({ from: c.id, to: n });
-        }
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const maskDataRef = useRef<Uint8Array | null>(null);
+  const baseImgRef = useRef<HTMLImageElement | null>(null);
+
+  // Load map_base.png and map_mask.png once
+  useEffect(() => {
+    let alive = true;
+    const baseImg = new Image();
+    const maskImg = new Image();
+    let loadedCount = 0;
+
+    const onOneLoad = () => {
+      loadedCount += 1;
+      if (loadedCount < 2 || !alive) return;
+
+      const off = document.createElement('canvas');
+      off.width = MAP_W;
+      off.height = MAP_H;
+      const ctx = off.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(maskImg, 0, 0);
+      const imgData = ctx.getImageData(0, 0, MAP_W, MAP_H).data;
+      const mask = new Uint8Array(MAP_W * MAP_H);
+      for (let i = 0; i < MAP_W * MAP_H; i++) {
+        mask[i] = imgData[i * 4];
+      }
+      maskDataRef.current = mask;
+      baseImgRef.current = baseImg;
+      setAssetsReady(true);
+    };
+
+    baseImg.onload = onOneLoad;
+    maskImg.onload = onOneLoad;
+    baseImg.src = './assets/map_base.png';
+    maskImg.src = './assets/map_mask.png';
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const selectedStatic = CITY_STATIC_MAP[selectedCityId];
+  const selectedNeighbors = useMemo(
+    () => new Set(selectedStatic?.neighbors ?? []),
+    [selectedStatic]
+  );
+
+  // Paint 40-province flood-fill canvas whenever ownership/selection/palette changes
+  useEffect(() => {
+    if (!assetsReady || !maskDataRef.current || !baseImgRef.current || !canvasRef.current) return;
+    const ctx = canvasRef.current.getContext('2d');
+    if (!ctx) return;
+
+    const mask = maskDataRef.current;
+    const out = ctx.createImageData(MAP_W, MAP_H);
+    const data = out.data;
+
+    // Precompute RGB for each city 1..40
+    const cityColors: Array<[number, number, number]> = new Array(41);
+    for (let cid = 1; cid <= 40; cid++) {
+      const owner = state.cities[cid]?.owner ?? 1;
+      const meta = COUNTRY_META_MAP[owner] ?? COUNTRY_META_MAP[1];
+      let rgb = hexToRgb(classicPalette ? meta.egaColor : meta.color);
+      if (cid === selectedCityId) {
+        rgb = mixRgb(rgb, [255, 240, 180], 0.42);
+      } else if (selectedNeighbors.has(cid)) {
+        rgb = mixRgb(rgb, [255, 255, 255], 0.14);
+      }
+      cityColors[cid] = rgb;
+    }
+
+    for (let i = 0; i < MAP_W * MAP_H; i++) {
+      const cid = mask[i];
+      const p = i * 4;
+      if (cid > 0) {
+        const [r, g, b] = cityColors[cid];
+        data[p] = r;
+        data[p + 1] = g;
+        data[p + 2] = b;
+        data[p + 3] = 255;
+      } else {
+        data[p] = 16;
+        data[p + 1] = 13;
+        data[p + 2] = 10;
+        data[p + 3] = 255;
       }
     }
-    return list;
-  }, []);
+
+    ctx.putImageData(out, 0, 0);
+    ctx.drawImage(baseImgRef.current, 0, 0);
+  }, [assetsReady, state.cities, selectedCityId, selectedNeighbors, classicPalette]);
 
   const capitals = useMemo(() => {
     const set = new Set<number>();
@@ -41,8 +137,35 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
     return set;
   }, [state.countries]);
 
-  const selectedStatic = CITY_STATIC_MAP[selectedCityId];
-  const selectedNeighbors = new Set(selectedStatic?.neighbors ?? []);
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    const mask = maskDataRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - rect.left) / rect.width) * MAP_W);
+    const y = Math.floor(((e.clientY - rect.top) / rect.height) * MAP_H);
+
+    if (mask && x >= 0 && x < MAP_W && y >= 0 && y < MAP_H) {
+      const hit = mask[y * MAP_W + x];
+      if (hit >= 1 && hit <= 40) {
+        onSelectCity(hit);
+        return;
+      }
+    }
+    // Fallback to nearest city seed if tapped right on a border line
+    let bestId = 0;
+    let bestDist = 18 * 18;
+    for (const c of GAME_DATA.citiesStatic) {
+      const dx = c.seedX - x;
+      const dy = c.seedY - y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDist) {
+        bestDist = d2;
+        bestId = c.id;
+      }
+    }
+    if (bestId) onSelectCity(bestId);
+  };
 
   return (
     <div className="panel map-pane" style={{ background: '#14110e' }}>
@@ -50,165 +173,200 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       <div
         style={{
           position: 'absolute',
-          top: 8,
-          left: 8,
-          right: 8,
+          top: 6,
+          left: 6,
+          right: 6,
           zIndex: 4,
           display: 'flex',
           justifyContent: 'space-between',
+          gap: 4,
           pointerEvents: 'none',
+          flexWrap: 'wrap',
         }}
       >
-        <div
-          style={{
-            background: 'rgba(21,18,15,0.85)',
-            border: '1px solid var(--border-bronze)',
-            borderRadius: 6,
-            padding: '4px 10px',
-            fontSize: 12,
-            pointerEvents: 'auto',
-          }}
-        >
-          戰國群雄輿圖 · 點擊城池檢視／下令
-        </div>
         <div style={{ display: 'flex', gap: 4, pointerEvents: 'auto' }}>
-          <button className="btn-sm" onClick={() => setZoom((z) => Math.max(0.9, Number((z - 0.2).toFixed(1))))}>
-            <ZoomOut size={14} />
+          <button
+            className="btn-sm"
+            style={{ background: 'rgba(21,18,15,0.88)' }}
+            onClick={() => setClassicPalette((v) => !v)}
+            title="切換現代古風色 / 1992 原版 EGA 色"
+          >
+            <Palette size={13} color="#d4af37" />
+            <span style={{ fontSize: 11 }}>{classicPalette ? '1992原色' : '古風配色'}</span>
           </button>
-          <button className="btn-sm" onClick={() => setZoom(1)}>
+          <button
+            className="btn-sm"
+            style={{ background: 'rgba(21,18,15,0.88)' }}
+            onClick={() => setShowLabels((v) => !v)}
+            title="顯示/隱藏城名與兵力標籤"
+          >
+            {showLabels ? <Eye size={13} /> : <EyeOff size={13} />}
+            <span style={{ fontSize: 11 }}>{showLabels ? '城名開' : '純原圖'}</span>
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 4, pointerEvents: 'auto' }}>
+          <button
+            className="btn-sm"
+            style={{ background: 'rgba(21,18,15,0.88)' }}
+            onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
+          >
+            <ZoomOut size={13} />
+          </button>
+          <button
+            className="btn-sm"
+            style={{ background: 'rgba(21,18,15,0.88)' }}
+            onClick={() => setZoom(1)}
+          >
             {Math.round(zoom * 100)}%
           </button>
-          <button className="btn-sm" onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.2).toFixed(1))))}>
-            <ZoomIn size={14} />
+          <button
+            className="btn-sm"
+            style={{ background: 'rgba(21,18,15,0.88)' }}
+            onClick={() => setZoom((z) => Math.min(2.25, Number((z + 0.25).toFixed(2))))}
+          >
+            <ZoomIn size={13} />
           </button>
         </div>
       </div>
 
-      {/* Scrollable/Zoomable SVG Map */}
-      <div style={{ flex: 1, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <svg
-          viewBox="0 25 430 215"
+      {/* Scrollable/Zoomable 1992 Flood-Filled Map */}
+      <div
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingTop: 30,
+          background: '#0e1416',
+        }}
+      >
+        <div
           style={{
+            position: 'relative',
             width: `${zoom * 100}%`,
-            height: `${zoom * 100}%`,
-            minWidth: 340,
-            minHeight: 210,
-            display: 'block',
+            maxWidth: zoom === 1 ? 760 : undefined,
+            aspectRatio: `${MAP_W} / ${MAP_H}`,
+            flexShrink: 0,
           }}
         >
-          <defs>
-            <radialGradient id="inkMapBg" cx="50%" cy="50%" r="70%">
-              <stop offset="0%" stopColor="#2a2219" />
-              <stop offset="100%" stopColor="#14100d" />
-            </radialGradient>
-          </defs>
-          <rect x="0" y="25" width="430" height="215" fill="url(#inkMapBg)" />
-
-          {/* Stylized Yellow River & Yangtze River ink strokes */}
-          <path
-            d="M 105 70 Q 130 62 150 92 T 195 118 T 275 110 T 335 90"
-            fill="none"
-            stroke="#24435c"
-            strokeWidth="3.2"
-            strokeOpacity="0.6"
-          />
-          <path
-            d="M 45 182 Q 110 202 185 182 T 290 172 T 375 162"
-            fill="none"
-            stroke="#24435c"
-            strokeWidth="3.8"
-            strokeOpacity="0.55"
+          <canvas
+            ref={canvasRef}
+            width={MAP_W}
+            height={MAP_H}
+            onClick={handleCanvasClick}
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'block',
+              imageRendering: 'pixelated',
+              cursor: 'pointer',
+            }}
           />
 
-          {/* Adjacency Roads */}
-          {edges.map((e) => {
-            const a = CITY_STATIC_MAP[e.from];
-            const b = CITY_STATIC_MAP[e.to];
-            const highlight = e.from === selectedCityId || e.to === selectedCityId;
-            return (
-              <line
-                key={`${e.from}-${e.to}`}
-                x1={a.x}
-                y1={a.y}
-                x2={b.x}
-                y2={b.y}
-                stroke={highlight ? '#d4af37' : '#574631'}
-                strokeWidth={highlight ? 1.8 : 0.9}
-                strokeDasharray={highlight ? undefined : '2.5 2'}
-                strokeOpacity={highlight ? 0.95 : 0.65}
+          {/* Synchronized Crisp Label & Road Overlay */}
+          <svg
+            viewBox={`0 0 ${MAP_W} ${MAP_H}`}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              pointerEvents: 'none',
+            }}
+          >
+            {/* Fill the original parchment scroll (top-left) with current date */}
+            <text
+              x="53"
+              y="26"
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="bold"
+              fill="#3c1b0c"
+            >
+              {state.yearBC}
+            </text>
+            <text
+              x="34"
+              y="40"
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="bold"
+              fill="#3c1b0c"
+            >
+              {state.month}
+            </text>
+
+            {/* Adjacency lines from selected city */}
+            {selectedStatic &&
+              selectedStatic.neighbors.map((nid) => {
+                const n = CITY_STATIC_MAP[nid];
+                if (!n) return null;
+                return (
+                  <line
+                    key={nid}
+                    x1={selectedStatic.seedX}
+                    y1={selectedStatic.seedY}
+                    x2={n.seedX}
+                    y2={n.seedY}
+                    stroke="#f6d56f"
+                    strokeWidth="1.1"
+                    strokeDasharray="3 2"
+                    strokeOpacity="0.85"
+                  />
+                );
+              })}
+
+            {/* Selected province pulse ring */}
+            {selectedStatic && (
+              <circle
+                cx={selectedStatic.seedX}
+                cy={selectedStatic.seedY}
+                r="7.5"
+                fill="none"
+                stroke="#ffe58f"
+                strokeWidth="1.6"
               />
-            );
-          })}
+            )}
 
-          {/* 40 Cities */}
-          {GAME_DATA.citiesStatic.map((c) => {
-            const cState = state.cities[c.id];
-            const co = COUNTRY_META_MAP[cState?.owner ?? 1];
-            const isSelected = c.id === selectedCityId;
-            const isNeighbor = selectedNeighbors.has(c.id);
-            const isCapital = capitals.has(c.id);
-            const gens = getCityGenerals(state, c.id);
-            const troops = gens.reduce((s, g) => s + g.troops, 0);
-            const r = isCapital ? 7.5 : 5.8;
-
-            return (
-              <g
-                key={c.id}
-                transform={`translate(${c.x}, ${c.y})`}
-                style={{ cursor: 'pointer' }}
-                onClick={() => onSelectCity(c.id)}
-              >
-                {isSelected && (
-                  <circle r={r + 4.5} fill="none" stroke="#f6d56f" strokeWidth="1.4" strokeDasharray="3 1.5" />
-                )}
-                {isNeighbor && !isSelected && (
-                  <circle r={r + 2.5} fill="none" stroke={cState.owner === state.playerCountryId ? '#4e9a6f' : '#d9534f'} strokeWidth="0.9" />
-                )}
-                <circle
-                  r={r}
-                  fill={co.color}
-                  stroke={isSelected ? '#fff3cc' : co.accent}
-                  strokeWidth={isSelected ? 1.8 : 1.1}
-                />
-                {isCapital && (
-                  <text
-                    x="0"
-                    y="2.5"
-                    textAnchor="middle"
-                    fontSize="7"
-                    fill="#f8e49c"
-                    fontWeight="bold"
-                  >
-                    王
-                  </text>
-                )}
-                <text
-                  x="0"
-                  y={r + 8.5}
-                  textAnchor="middle"
-                  fontSize="7.4"
-                  fill={isSelected ? '#ffe58f' : '#e6dac3'}
-                  fontWeight={isSelected ? 'bold' : 'normal'}
-                  style={{ paintOrder: 'stroke', stroke: '#120e0b', strokeWidth: 2 }}
-                >
-                  {c.name}
-                </text>
-                {troops > 0 && (
-                  <text
-                    x="0"
-                    y={-r - 2.5}
-                    textAnchor="middle"
-                    fontSize="5.6"
-                    fill={co.accent}
-                    style={{ paintOrder: 'stroke', stroke: '#120e0b', strokeWidth: 1.5 }}
-                  >
-                    {troops}百
-                  </text>
-                )}
-              </g>
-            );
-          })}
-        </svg>
+            {/* City names, capital mark & troop count */}
+            {showLabels &&
+              GAME_DATA.citiesStatic.map((c) => {
+                const isSelected = c.id === selectedCityId;
+                const isCapital = capitals.has(c.id);
+                const gens = getCityGenerals(state, c.id);
+                const troops = gens.reduce((s, g) => s + g.troops, 0);
+                return (
+                  <g key={c.id} transform={`translate(${c.seedX}, ${c.seedY})`}>
+                    <text
+                      x="0"
+                      y="3"
+                      textAnchor="middle"
+                      fontSize={isSelected ? '7.8' : '6.6'}
+                      fontWeight="bold"
+                      fill={isSelected ? '#ffe98a' : '#ffffff'}
+                      style={{ paintOrder: 'stroke', stroke: '#0c0907', strokeWidth: 2.2 }}
+                    >
+                      {isCapital ? `★${c.name}` : c.name}
+                    </text>
+                    {troops > 0 && (
+                      <text
+                        x="0"
+                        y="10"
+                        textAnchor="middle"
+                        fontSize="5.2"
+                        fill="#f5d57a"
+                        style={{ paintOrder: 'stroke', stroke: '#0c0907', strokeWidth: 1.6 }}
+                      >
+                        {troops}百
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+          </svg>
+        </div>
       </div>
 
       {/* Country Legend Footer */}
@@ -225,6 +383,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       >
         {GAME_DATA.countries.map((co) => {
           const alive = Object.values(state.cities).some((c) => c.owner === co.id);
+          const swatch = classicPalette ? co.egaColor : co.color;
           return (
             <span
               key={co.id}
@@ -242,7 +401,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                   width: 9,
                   height: 9,
                   borderRadius: '50%',
-                  background: co.color,
+                  background: swatch,
                   border: `1px solid ${co.accent}`,
                 }}
               />

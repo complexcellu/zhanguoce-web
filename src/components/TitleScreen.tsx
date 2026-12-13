@@ -67,13 +67,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStartNew, onLoadGame
   return (
     <div className="title-screen">
       <div className="title-container">
-        {/* Header Calligraphy */}
+        {/* Header Calligraphy with 1992 VGA scene backdrop */}
         <div
           className="panel"
           style={{
             padding: '18px 16px',
             textAlign: 'center',
-            background: 'radial-gradient(circle at center, #261e16 0%, #17120e 100%)',
+            backgroundImage:
+              'linear-gradient(180deg, rgba(21,18,15,0.68) 0%, rgba(21,18,15,0.92) 100%), url(./assets/scene_1.png)',
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
             borderColor: 'var(--border-gold)',
           }}
         >

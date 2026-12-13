@@ -3,6 +3,7 @@ import { FastForward, Play, Shield, Sparkles, Swords } from 'lucide-react';
 import {
   attackBattleUnit,
   autoResolveBattle,
+  calcCombatAdvantage,
   castStratagem,
   endBattleSideTurn,
   getAttackableTargets,
@@ -292,6 +293,17 @@ export const BattleView: React.FC<BattleViewProps> = ({
                       所在地形：{TERRAIN_META[battle.map[selectedUnit.row][selectedUnit.col]]?.name}（防+
                       {TERRAIN_META[battle.map[selectedUnit.row][selectedUnit.col]]?.defBonus}%）
                     </div>
+                    {selectedUnit.side === playerSide && !selectedUnit.acted && !stratagemMode && (() => {
+                      const targets = getAttackableTargets(battle, selectedUnit.uid);
+                      if (targets.length === 0) return null;
+                      const best = targets[0];
+                      const adv = calcCombatAdvantage(state, battle, selectedUnit, best);
+                      return (
+                        <div style={{ fontSize: 11, color: adv.advantage >= 0 ? '#82e0aa' : '#f2a399', marginTop: 2 }}>
+                          對「{best.name}」戰力評比：我 {adv.atkScore} vs 敵 {adv.defScore}（{adv.advantage >= 0 ? `+${adv.advantage} 優勢` : `${adv.advantage} 劣勢`}）
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 

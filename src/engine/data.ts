@@ -21,6 +21,7 @@ export interface ScenarioRaw {
     wall: number;
     adminMode: number;
     governorId: number;
+    budget?: number;
   }>;
   generals: Array<{
     id: number;
@@ -32,6 +33,7 @@ export interface ScenarioRaw {
     chariots: number;
     weaponRate: number;
     formations: number[];
+    power?: number;
   }>;
   countries: Array<{
     id: number;

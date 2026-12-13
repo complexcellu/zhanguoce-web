@@ -1,10 +1,14 @@
-const CACHE_NAME = 'zhanguoce-web-v1';
+const CACHE_NAME = 'zhanguoce-web-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './assets/portraits.png',
   './assets/title.png',
+  './assets/map_base.png',
+  './assets/map_mask.png',
+  './assets/scene_1.png',
+  './assets/scene_2.png',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
