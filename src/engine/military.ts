@@ -35,13 +35,13 @@ export function recruitTroops(
     return { state, message: '兵力已滿，無法徵兵!!' };
   }
   const maxByPop = Math.floor((city.population - 250) / 10);
-  const maxByGold = Math.floor(city.gold / 2);
+  const maxByGold = city.gold;
   const maxByCap = 100 - gen.troops;
   const qty = clamp(Math.round(amount), 0, Math.min(maxByPop, maxByGold, maxByCap));
   if (qty <= 0) {
-    return { state, message: '黃金或人口不足（每百兵需 2 黃金與 10 人口）。' };
+    return { state, message: '黃金或人口不足（每百兵需 1 黃金與 10 人口）。' };
   }
-  const costGold = qty * 2;
+  const costGold = qty;
   const newTroops = gen.troops + qty;
   const newTrain = Math.round((gen.training * gen.troops + 35 * qty) / newTroops);
   const next: GameState = {
@@ -89,18 +89,18 @@ export function buildChariots(
   if (gen.chariots >= 100) {
     return { state, message: '車輛已滿，無法製造!!' };
   }
-  const maxByGold = Math.floor(city.gold / 3);
+  const maxByGold = Math.floor(city.gold / 2);
   const maxByCap = 100 - gen.chariots;
   const qty = clamp(Math.round(amount), 0, Math.min(maxByGold, maxByCap));
   if (qty <= 0) {
-    return { state, message: '黃金不足（每輛戰車需 3 黃金）。' };
+    return { state, message: '黃金不足（每輛戰車需 2 黃金）。' };
   }
   const newChariots = gen.chariots + qty;
   const next: GameState = {
     ...state,
     cities: {
       ...state.cities,
-      [cityId]: { ...city, gold: city.gold - qty * 3 },
+      [cityId]: { ...city, gold: city.gold - qty * 2 },
     },
     generals: {
       ...state.generals,
@@ -182,7 +182,7 @@ export function repairWall(
   if (spend <= 0 || city.gold <= 0) {
     return { state, message: '已無軍資金!!' };
   }
-  const gain = Math.max(1, Math.floor(spend / 3));
+  const gain = Math.max(1, Math.trunc(spend / 2));
   const newWall = Math.min(stat.maxWall, city.wall + gain);
   const next: GameState = {
     ...state,

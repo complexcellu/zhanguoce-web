@@ -50,7 +50,7 @@ export function createNewGame(scenarioId: number, playerCountryId: number): Game
       chariots: g.chariots,
       weaponRate: g.weaponRate,
       formations: [...g.formations],
-      power: g.power ?? 50,
+      power: g.power ?? 0,
       ageYears: Math.max(0, base.appearYearBC - scen.yearBC),
     };
   }

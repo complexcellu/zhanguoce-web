@@ -127,7 +127,7 @@ export function createBattleState(
       training: g.training,
       weaponRate: g.weaponRate,
       // WS.EXE 0x17c96..0x17d4a: (zhi + yong + power) / 2, max 99
-      morale: clamp(Math.trunc((g.zhi + g.yong + (g.power ?? 50)) / 2), 10, 99),
+      morale: clamp(Math.trunc((g.zhi + g.yong + (g.power ?? 0)) / 2), 10, 99),
       stance: 'advance',
       acted: false,
       isCityGarrison: false,
@@ -176,7 +176,7 @@ export function createBattleState(
         training: g.training,
         weaponRate: g.weaponRate,
         // WS.EXE 0x17c96..0x17d4a: (zhi + yong + power) / 2, max 99
-        morale: clamp(Math.trunc((g.zhi + g.yong + (g.power ?? 50)) / 2), 10, 99),
+        morale: clamp(Math.trunc((g.zhi + g.yong + (g.power ?? 0)) / 2), 10, 99),
         stance: 'hold',
         acted: false,
         isCityGarrison: false,
@@ -280,12 +280,11 @@ export function getReachableTiles(battle: BattleState, unitUid: string): Array<{
   return reachable;
 }
 
+/** Exact 1992 WS.EXE 0x18d7d & 0x30f2a: all formations attack adjacent tiles (range 1) */
 export function getAttackableTargets(battle: BattleState, unitUid: string): BattleUnit[] {
   const unit = battle.units.find((u) => u.uid === unitUid);
   if (!unit || unit.troops <= 0 || unit.acted) return [];
-  const formId = unit.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
-  // 弓矢陣 (5) or 八方陣 (7) allow range 2
-  const maxRange = formId === 5 || formId === 7 ? 2 : 1;
+  const maxRange = 1;
   return battle.units.filter((e) => {
     if (e.side === unit.side || e.troops <= 0) return false;
     const dist = Math.abs(e.row - unit.row) + Math.abs(e.col - unit.col);

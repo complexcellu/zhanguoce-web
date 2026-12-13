@@ -399,12 +399,15 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     <button
                       className="btn-sm"
                       onClick={() => {
-                        const r = repairWall(state, city.id, milAmount * 3);
+                        const r = repairWall(state, city.id, milAmount * 2);
                         onStateChange(r.state, r.message);
                       }}
                     >
-                      <Shield size={13} /> 修築城牆 ({milAmount * 3}金)
+                      <Shield size={13} /> 修築城牆 ({milAmount * 2}金)
                     </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    原版軍費：徵兵 1金/百兵 · 戰車 2金/乘 · 城防 2金/點
                   </div>
                 </div>
 
@@ -675,7 +678,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     })}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                    註：依 1992 原版規則，<strong>大將軍與其餘三部皆依「智＋權勢」分配預算並以「智＋信＋宰相智」計算增減</strong>；每年 <strong>3 月</strong> 商業×3 徵金、<strong>9 月</strong> 農業×3 收糧。
+                    註：依 1992 原版規則，<strong>大將軍與其餘三部皆依「智＋權勢」分配預算並以「智＋信＋宰相智」計算增減</strong>；每月官職累積權勢（宰相+3/大官+2/城守+1，上限99）；每年 <strong>3 月</strong> 商業×3 徵金、<strong>9 月</strong> 農業×3 收糧。
                   </div>
                 </div>
 
@@ -1014,7 +1017,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
               >
                 {myGens.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.name}（{CITY_STATIC_MAP[g.cityId]?.name} · 智{g.zhi} 信{g.xin} 勇{g.yong} 權{g.power ?? 50}）
+                    {g.name}（{CITY_STATIC_MAP[g.cityId]?.name} · 智{g.zhi} 信{g.xin} 勇{g.yong} 權{g.power ?? 0}）
                   </option>
                 ))}
               </select>

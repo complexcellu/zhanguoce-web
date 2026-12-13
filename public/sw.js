@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zhanguoce-web-v3';
+const CACHE_NAME = 'zhanguoce-web-v4';
 const CORE_ASSETS = [
   './',
   './index.html',

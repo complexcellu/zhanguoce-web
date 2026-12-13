@@ -65,7 +65,7 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
   const officials = country?.officials ?? [0, 0, 0, 0];
   const weights = officials.map((gid) => {
     const g = gid ? state.generals[gid] : undefined;
-    return g ? g.zhi + (g.power ?? 50) : 0;
+    return g ? g.zhi + (g.power ?? 0) : 0;
   });
   const totalWeight = weights.reduce((a, b) => a + b, 0);
 
@@ -332,24 +332,24 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
     // Autonomous city mode (WS.EXE 0xc21d..0xc77f)
     if (city.adminMode !== 0) {
       const pool = Math.max(30, city.gold * 2 + city.grain);
-      city.gold = clamp(Math.floor(pool / 3), 0, 999);
-      city.grain = clamp(Math.floor(pool / 3), 0, 999);
+      city.gold = clamp(Math.trunc(pool / 3), 0, 999);
+      city.grain = clamp(Math.trunc(pool / 3), 0, 999);
       if (city.grain < totalTroops && city.grain < 980) {
         city.grain = clamp(city.grain + 15, 0, 999);
       }
-      const nextAutoBudget = Math.max(10, Math.floor(city.gold / 10));
+      const nextAutoBudget = Math.max(10, Math.trunc(city.gold / 10));
       city.budget = Math.min(city.gold, nextAutoBudget);
+      // Automatic wall repair (WS.EXE 0xc8d9 / 0xcbd9)
+      city.wall = Math.min(CITY_STATIC_MAP[cid].maxWall, city.wall + 20);
     }
 
-    // Monthly small commerce income & troop grain upkeep
-    const monthlyFee = Math.max(2, Math.round(city.commerce * 0.14));
+    // Monthly troop grain upkeep (no artificial monthly commerce gold; March taxes Commerce*3)
     const grainUpkeep = Math.ceil(totalTroops * 0.25);
-    city.gold = clamp(city.gold + monthlyFee, 0, 999);
     city.grain = clamp(city.grain - grainUpkeep, 0, 999);
 
-    // Update stationed generals: training, loyalty (floor(gov.zhi/10)-4), and autonomous recruitment
-    const autoTroopAdd = city.adminMode !== 0 ? Math.floor(city.gold / 30) : 0;
-    const autoCharAdd = city.adminMode !== 0 ? Math.floor(city.gold / 80) : 0;
+    // Update stationed generals: training, loyalty (trunc(gov.zhi/10)-4), and autonomous recruitment
+    const autoTroopAdd = city.adminMode !== 0 ? Math.trunc(city.gold / 30) : 0;
+    const autoCharAdd = city.adminMode !== 0 ? Math.trunc(city.gold / 80) : 0;
 
     for (const cg of cityGens) {
       let g = { ...generals[cg.id] };
@@ -359,19 +359,36 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
         g.loyalty = clamp(g.loyalty - 5, 0, 99);
       }
       if (city.adminMode !== 0 && g.loyalty > 70) {
-        if (autoTroopAdd > 0 && g.troops < 100 && city.gold >= autoTroopAdd * 2) {
-          const addT = Math.min(autoTroopAdd, 100 - g.troops);
-          g.troops += addT;
-          city.gold = Math.max(0, city.gold - addT * 2);
+        if (autoTroopAdd > 0 && g.troops < 100) {
+          g.troops = Math.min(100, g.troops + autoTroopAdd);
         }
-        if (autoCharAdd > 0 && g.chariots < 100 && city.gold >= autoCharAdd * 3) {
-          const addC = Math.min(autoCharAdd, 100 - g.chariots);
-          g.chariots += addC;
-          city.gold = Math.max(0, city.gold - addC * 3);
+        if (autoCharAdd > 0 && g.chariots < 100) {
+          g.chariots = Math.min(100, g.chariots + autoCharAdd);
         }
-        g.weaponRate = calcWeaponRate(g.troops, g.chariots);
       }
+      g.weaponRate = calcWeaponRate(g.troops, g.chariots);
       generals[cg.id] = g;
+    }
+
+    // Autonomous city troop concentration into top 3 highest-loyalty generals & governor upkeep (WS.EXE 0xcc00..0xce7d)
+    if (city.adminMode !== 0 && cityGens.length > 0) {
+      let troopPool = cityGens.reduce((s, cg) => s + generals[cg.id].troops, 0);
+      const byLoyalty = cityGens
+        .map((cg) => generals[cg.id])
+        .sort((a, b) => b.loyalty - a.loyalty || b.yong - a.yong);
+      byLoyalty.forEach((g, idx) => {
+        const assigned = idx < 3 ? Math.min(100, troopPool) : 0;
+        troopPool -= assigned;
+        generals[g.id] = {
+          ...g,
+          troops: assigned,
+          weaponRate: calcWeaponRate(assigned, g.chariots),
+        };
+      });
+      const gov = city.governorId ? generals[city.governorId] : undefined;
+      if (gov && city.gold >= gov.zhi) {
+        city.gold -= gov.zhi;
+      }
     }
 
     if (city.grain === 0 && totalTroops > 0) {
@@ -501,6 +518,29 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
           generals[gid] = { ...g, ageYears: nextAge };
         }
       }
+    }
+  }
+
+  // 4. Monthly power (權勢) accumulation (WS.EXE 0x4c7f..0x4dc5: PM +3, officials +2, governor +1, max 99)
+  for (let coId = 1; coId <= 9; coId++) {
+    const co = countries[coId];
+    if (!co || co.capitalId === 0) continue;
+    if (co.pmId > 0 && generals[co.pmId] && generals[co.pmId].status <= 2) {
+      const pmG = generals[co.pmId];
+      generals[co.pmId] = { ...pmG, power: Math.min(99, (pmG.power ?? 0) + 3) };
+    }
+    for (const oid of co.officials) {
+      if (oid > 0 && generals[oid] && generals[oid].status <= 2) {
+        const offG = generals[oid];
+        generals[oid] = { ...offG, power: Math.min(99, (offG.power ?? 0) + 2) };
+      }
+    }
+  }
+  for (const cidStr of Object.keys(cities)) {
+    const c = cities[Number(cidStr)];
+    if (c.owner >= 1 && c.owner <= 9 && c.governorId > 0 && generals[c.governorId] && generals[c.governorId].status <= 2) {
+      const govG = generals[c.governorId];
+      generals[c.governorId] = { ...govG, power: Math.min(99, (govG.power ?? 0) + 1) };
     }
   }
 

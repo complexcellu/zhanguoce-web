@@ -87,11 +87,11 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
       if (updatedGens.length > 0 && cCopy.gold >= 60 && cCopy.population >= 600) {
         const targetG = updatedGens.slice().sort((a, b) => a.troops - b.troops)[0];
         if (targetG.troops < 80) {
-          const addT = Math.min(15, 100 - targetG.troops, Math.floor((cCopy.gold - 30) / 2));
+          const addT = Math.min(15, 100 - targetG.troops, Math.floor(cCopy.gold - 30));
           if (addT > 0) {
             const nt = targetG.troops + addT;
             const nc = Math.min(100, targetG.chariots + Math.floor(addT / 3));
-            cCopy.gold -= addT * 2;
+            cCopy.gold -= addT;
             cCopy.population -= addT * 10;
             cur = {
               ...cur,

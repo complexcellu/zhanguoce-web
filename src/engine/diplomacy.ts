@@ -71,7 +71,7 @@ export function performDiplomacy(
         5,
         Math.round(
           Math.min(0.1, gift / Math.max(5, tCap.gold * 2)) * 150 +
-            (envoy.zhi + (envoy.power ?? 50) > (tPm?.zhi ?? 50) ? 5 : 0)
+            (envoy.zhi + (envoy.power ?? 0) > (tPm?.zhi ?? 50) ? 5 : 0)
         )
       );
       const next: GameState = {
