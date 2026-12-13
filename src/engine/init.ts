@@ -131,18 +131,31 @@ export function addLog(
   };
 }
 
+export function compareGeneralsByStats(a: GeneralState, b: GeneralState): number {
+  return (
+    b.zhi - a.zhi ||
+    b.yong - a.yong ||
+    b.ren - a.ren ||
+    b.xin - a.xin ||
+    b.yan - a.yan ||
+    a.id - b.id
+  );
+}
+
 export function getCountryCities(state: GameState, countryId: number): CityState[] {
   return Object.values(state.cities).filter((c) => c.owner === countryId);
 }
 
 export function getCountryGenerals(state: GameState, countryId: number): GeneralState[] {
-  return Object.values(state.generals).filter(
-    (g) => g.status <= 2 && state.cities[g.cityId]?.owner === countryId
-  );
+  return Object.values(state.generals)
+    .filter((g) => g.status <= 2 && state.cities[g.cityId]?.owner === countryId)
+    .sort(compareGeneralsByStats);
 }
 
 export function getCityGenerals(state: GameState, cityId: number): GeneralState[] {
-  return Object.values(state.generals).filter((g) => g.cityId === cityId && g.status <= 2);
+  return Object.values(state.generals)
+    .filter((g) => g.cityId === cityId && g.status <= 2)
+    .sort(compareGeneralsByStats);
 }
 
 export function getCountrySummary(state: GameState, countryId: number) {

@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   Download,
   Globe,
@@ -30,6 +32,7 @@ import {
   toggleAdminMode,
 } from '../engine/domestic';
 import {
+  compareGeneralsByStats,
   getCityGenerals,
   getCountryCities,
   getCountryGenerals,
@@ -132,12 +135,12 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const myGens = getCountryGenerals(state, state.playerCountryId);
   const myCities = getCountryCities(state, state.playerCountryId);
   const gov = state.generals[city.governorId];
-  const freeGens = Object.values(state.generals).filter(
-    (g) => g.cityId === selectedCityId && g.status === 3
-  );
-  const prisoners = Object.values(state.generals).filter(
-    (g) => g.cityId === selectedCityId && g.status === 6
-  );
+  const freeGens = Object.values(state.generals)
+    .filter((g) => g.cityId === selectedCityId && g.status === 3)
+    .sort(compareGeneralsByStats);
+  const prisoners = Object.values(state.generals)
+    .filter((g) => g.cityId === selectedCityId && g.status === 6)
+    .sort(compareGeneralsByStats);
 
   const [inspectGen, setInspectGen] = useState<GeneralState | null>(null);
 
@@ -201,24 +204,16 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const { canPrompt, isInstalled, triggerInstall } = usePWAInstall();
 
   const firstUnactedCityGen = cityGens.find((g) => !g.acted)?.id ?? cityGens[0]?.id ?? 0;
-  const sortedEnvoys = useMemo(
-    () => myGens.slice().sort((a, b) => Number(!!a.acted) - Number(!!b.acted) || b.zhi - a.zhi),
-    [myGens]
-  );
-  const sortedRecruiters = useMemo(
-    () =>
-      cityGens
-        .slice()
-        .sort((a, b) => Number(!!a.acted) - Number(!!b.acted) || Math.max(b.zhi, b.ren) - Math.max(a.zhi, a.ren)),
-    [cityGens]
-  );
+  const firstUnactedMyGen = myGens.find((g) => !g.acted)?.id ?? myGens[0]?.id ?? 0;
+  const sortedEnvoys = myGens;
+  const sortedRecruiters = cityGens;
 
   const effectiveMilGen = cityGens.some((g) => g.id === milGenId) ? milGenId : firstUnactedCityGen;
-  const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : (sortedEnvoys[0]?.id ?? 0);
+  const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : firstUnactedMyGen;
   const effectivePersGen = myGens.some((g) => g.id === persTargetGen) ? persTargetGen : (myGens[0]?.id ?? 0);
   const effectiveRecruiterId = cityGens.some((g) => g.id === recruiterId)
     ? recruiterId
-    : (sortedRecruiters[0]?.id ?? 0);
+    : firstUnactedCityGen;
   const effectiveRecruiter = state.generals[effectiveRecruiterId];
   const effectiveMilGenObj = state.generals[effectiveMilGen];
   const effectiveEnvoyObj = state.generals[effectiveEnvoy];
@@ -254,7 +249,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
   const encyclopediaList = useMemo(() => {
     const q = searchText.trim();
-    const all = Object.values(state.generals);
+    const all = Object.values(state.generals).slice().sort(compareGeneralsByStats);
     const filtered = q ? all.filter((g) => g.name.includes(q)) : all;
     return filtered.slice(0, 40);
   }, [state.generals, searchText]);
@@ -340,6 +335,57 @@ export const CityPanel: React.FC<CityPanelProps> = ({
             <span>商 <strong style={{ color: '#ece2ce' }}>{city.commerce}</strong></span>
             <span>城防 <strong style={{ color: '#ece2ce' }}>{city.wall}/{cityStat.maxWall}</strong></span>
           </div>
+
+          {/* All-tab Quick City Switcher */}
+          {myCities.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 26, padding: '2px 6px' }}
+                title="上一座我國城池"
+                onClick={() => {
+                  const idx = myCities.findIndex((c) => c.id === selectedCityId);
+                  const prevIdx = idx <= 0 ? myCities.length - 1 : idx - 1;
+                  onSelectCity(myCities[prevIdx].id);
+                }}
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <select
+                className="form-select-input"
+                style={{ padding: '3px 8px', fontSize: 12, height: 26 }}
+                value={selectedCityId}
+                onChange={(e) => onSelectCity(Number(e.target.value))}
+                title="快速切換城池"
+              >
+                {!isMine && (
+                  <option value={selectedCityId}>
+                    【{ownerMeta.short}領地】{cityStat.name}
+                  </option>
+                )}
+                {myCities.map((mc) => {
+                  const tCount = getCityGenerals(state, mc.id).reduce((s, g) => s + g.troops, 0) * 100;
+                  return (
+                    <option key={mc.id} value={mc.id}>
+                      切換我國城池：{CITY_STATIC_MAP[mc.id].name}（{tCount.toLocaleString()}兵）
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 26, padding: '2px 6px' }}
+                title="下一座我國城池"
+                onClick={() => {
+                  const idx = myCities.findIndex((c) => c.id === selectedCityId);
+                  const nextIdx = idx === -1 || idx >= myCities.length - 1 ? 0 : idx + 1;
+                  onSelectCity(myCities[nextIdx].id);
+                }}
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
