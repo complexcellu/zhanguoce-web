@@ -29,13 +29,15 @@ export const TacticalClashModal: React.FC<TacticalClashModalProps> = ({
 
   const adv = calcCombatAdvantage(state, battle, attacker, defender);
   const clash = calcClashDamage(state, battle, attacker, defender);
-  const wallDamage =
-    battle.map[defender.row]?.[defender.col] === 6 && battle.wallHp > 0
-      ? Math.max(1, Math.floor(clash.dmgToDef / 2))
-      : 0;
+  const wallDamage = clash.wallDmg;
 
-  const atkCountry = COUNTRY_META_MAP[battle.attackerCountryId];
-  const defCountry = COUNTRY_META_MAP[battle.defenderCountryId];
+  const isWinter = state.month === 12 || state.month <= 2;
+  const tileUrl = isWinter ? 'url(./assets/battle_tiles_winter.png)' : 'url(./assets/battle_tiles.png)';
+
+  const atkCountry =
+    COUNTRY_META_MAP[attacker.side === 'atk' ? battle.attackerCountryId : battle.defenderCountryId];
+  const defCountry =
+    COUNTRY_META_MAP[defender.side === 'atk' ? battle.attackerCountryId : battle.defenderCountryId];
   const atkFormId = attacker.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
   const defFormId = defender.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
   const atkForm = GAME_DATA.formations[atkFormId] ?? GAME_DATA.formations[0];
@@ -203,7 +205,7 @@ export const TacticalClashModal: React.FC<TacticalClashModalProps> = ({
                   style={{
                     width: 24,
                     height: 16,
-                    backgroundImage: 'url(./assets/battle_tiles.png)',
+                    backgroundImage: tileUrl,
                     backgroundSize: '1000% 100%',
                     backgroundPosition: `${(atkTerr / 9) * 100}% 0%`,
                     imageRendering: 'pixelated',
@@ -261,7 +263,7 @@ export const TacticalClashModal: React.FC<TacticalClashModalProps> = ({
                   style={{
                     width: 24,
                     height: 16,
-                    backgroundImage: 'url(./assets/battle_tiles.png)',
+                    backgroundImage: tileUrl,
                     backgroundSize: '1000% 100%',
                     backgroundPosition: `${(defTerr / 9) * 100}% 0%`,
                     imageRendering: 'pixelated',

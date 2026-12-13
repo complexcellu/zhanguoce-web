@@ -103,9 +103,9 @@ export const STANCE_META: Record<
   'hold' | 'advance' | 'attack' | 'skirmish' | 'retreat',
   { label: string; atkMod: number; defMod: number; desc: string }
 > = {
-  hold: { label: '嚴陣以待', atkMod: 0.9, defMod: 1.25, desc: '防禦強化，適合守陣' },
-  advance: { label: '列陣前進', atkMod: 1.0, defMod: 1.0, desc: '攻守平衡，穩定推進' },
-  attack: { label: '展開攻擊', atkMod: 1.25, defMod: 0.85, desc: '猛烈強攻，防禦略降' },
-  skirmish: { label: '且戰且退', atkMod: 0.85, defMod: 1.15, desc: '保存戰力，降低傷亡' },
-  retreat: { label: '撤離戰區', atkMod: 0.6, defMod: 0.9, desc: '準備撤回出發城池' },
+  hold: { label: '嚴陣以待', atkMod: 1.0, defMod: 1.0, desc: '固守原地不主動移動，僅迎擊鄰格敵軍' },
+  advance: { label: '列陣前進', atkMod: 1.0, defMod: 1.0, desc: '穩步推進接敵，遇敵立即交戰' },
+  attack: { label: '展開攻擊', atkMod: 1.0, defMod: 1.0, desc: '全軍猛進，優先搶攻敵軍與城池' },
+  skirmish: { label: '且戰且退', atkMod: 1.0, defMod: 1.0, desc: '善用計策牽制，兵少時拉開距離保存實力' },
+  retreat: { label: '撤離戰區', atkMod: 1.0, defMod: 1.0, desc: '往後方邊界移動，抵邊緣即安全撤離戰區' },
 };

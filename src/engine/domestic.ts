@@ -482,7 +482,17 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
       } else {
         const isSnow = nextMonth === 12 || nextMonth <= 2;
         const disasterName =
-          roll < 0.52 ? '水災' : roll < 0.72 ? '旱災' : isSnow && roll < 0.85 ? '大雪' : '蝗災';
+          roll < 0.46
+            ? '水災'
+            : roll < 0.62
+            ? '旱災'
+            : roll < 0.74
+            ? isSnow
+              ? '大雪'
+              : '蝗災'
+            : roll < 0.87
+            ? '瘟疫'
+            : '地震';
         // High floodControl mitigates floods before they strike
         const mitigated = disasterName === '水災' && target.floodControl >= 80 && rng() < 0.65;
         if (mitigated) {
@@ -490,22 +500,43 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
             pushLog('info', `${CITY_STATIC_MAP[target.id].name} 堤防穩固，成功抵禦水患!!`);
           }
         } else {
-          // Exact WS.EXE 0xe475..0xe52f disaster ratios
+          // Exact WS.EXE 0xe475..0xe52f disaster ratios + Plague (#18) & Earthquake (#20)
           for (const aid of affectedIds) {
             const ac = cities[aid];
+            const basePop = Math.max(100, Math.trunc(ac.population / 10) * 9);
+            const nextPop = disasterName === '瘟疫' ? Math.max(100, Math.trunc(ac.population * 0.85)) : basePop;
+            const nextWall = disasterName === '地震' ? Math.max(1, Math.trunc(ac.wall * 0.75)) : ac.wall;
             cities[aid] = {
               ...ac,
               support: Math.max(1, Math.trunc(ac.support / 6) * 5),
-              population: Math.max(100, Math.trunc(ac.population / 10) * 9),
+              population: nextPop,
               agriculture: Math.max(1, Math.trunc(ac.agriculture / 3) * 2),
               commerce: Math.max(1, Math.trunc(ac.commerce / 3) * 2),
               floodControl: Math.max(1, Math.trunc(ac.floodControl / 3) * 2),
+              wall: nextWall,
             };
+            if (disasterName === '瘟疫') {
+              for (const gidStr of Object.keys(generals)) {
+                const gid = Number(gidStr);
+                const g = generals[gid];
+                if (g.cityId === aid && g.status <= 2 && g.troops > 0) {
+                  const nt = Math.max(1, Math.trunc(g.troops * 0.9));
+                  generals[gid] = { ...g, troops: nt, weaponRate: calcWeaponRate(nt, g.chariots) };
+                }
+              }
+            }
             if (ac.owner === state.playerCountryId) {
-              const msg = `${CITY_STATIC_MAP[aid].name} 發生${disasterName}!! 民心、人口與農商建設受損。`;
+              const msg = `${CITY_STATIC_MAP[aid].name} 發生${disasterName}!! 民心、人口與城池建設受損。`;
               pushLog('disaster', msg);
               if (!lastEventVisual) {
-                const frameMap: Record<string, number> = { 水災: 14, 旱災: 15, 大雪: 17, 蝗災: 21 };
+                const frameMap: Record<string, number> = {
+                  水災: 14,
+                  旱災: 15,
+                  大雪: 17,
+                  瘟疫: 18,
+                  地震: 20,
+                  蝗災: 21,
+                };
                 lastEventVisual = {
                   frame: frameMap[disasterName] ?? 14,
                   title: `${CITY_STATIC_MAP[aid].name} ${disasterName}`,
@@ -514,6 +545,33 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  // 2B. Low-support popular uprising / revolt (WS3.KCU #19 民變)
+  for (const cidStr of Object.keys(cities)) {
+    const cid = Number(cidStr);
+    const rc = cities[cid];
+    if (rc.owner < 1 || rc.owner > 9) continue;
+    if (rc.support < 25 && rng() < 0.25) {
+      cities[cid] = {
+        ...rc,
+        gold: Math.max(0, Math.trunc(rc.gold * 0.8)),
+        grain: Math.max(0, Math.trunc(rc.grain * 0.8)),
+        wall: Math.max(1, rc.wall - Math.min(15, rc.wall)),
+        support: clamp(rc.support + 8, 1, 100),
+      };
+      if (rc.owner === state.playerCountryId) {
+        const msg = `${CITY_STATIC_MAP[cid].name} 因民心過低發生民變!! 金糧各損二成、城防受創。`;
+        pushLog('disaster', msg);
+        if (!lastEventVisual) {
+          lastEventVisual = {
+            frame: 19,
+            title: `${CITY_STATIC_MAP[cid].name} 民變`,
+            detail: msg,
+          };
         }
       }
     }

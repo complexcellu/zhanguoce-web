@@ -166,6 +166,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
       CITY_STATIC_MAP[selectedCityId].neighbors.find((n) => state.cities[n]?.owner === state.playerCountryId) ?? 0
     );
     setMoveSelGens([]);
+    setConfirmExecuteId(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCityId]);
 
@@ -186,6 +187,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const [persTargetGen, setPersTargetGen] = useState<number>(myGens[0]?.id ?? 0);
   const [govPickId, setGovPickId] = useState<number>(city.governorId || cityGens[0]?.id || 0);
   const [recruiterId, setRecruiterId] = useState<number>(cityGens[0]?.id ?? 0);
+  const [confirmExecuteId, setConfirmExecuteId] = useState<number | null>(null);
   const [officialSlot, setOfficialSlot] = useState<0 | 1 | 2 | 3>(0);
 
   // Intel state
@@ -1241,36 +1243,104 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
             {/* Prisoners */}
             {isMine && prisoners.length > 0 && (
-              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>在押囚犯</strong>
-                {prisoners.map((p) => (
-                  <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Portrait generalId={p.id} width={32} />
-                      <strong>{p.name}</strong>
-                    </span>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        className="btn-gold btn-sm"
-                        onClick={() => {
-                          const r = handlePrisoner(state, city.id, p.id, 'recruit');
-                          onStateChange(r.state, r.message);
-                        }}
-                      >
-                        招降
-                      </button>
-                      <button
-                        className="btn-sm"
-                        onClick={() => {
-                          const r = handlePrisoner(state, city.id, p.id, 'release');
-                          onStateChange(r.state, r.message);
-                        }}
-                      >
-                        釋放
-                      </button>
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
+                  style={{
+                    height: 52,
+                    borderRadius: 5,
+                    border: '1px solid var(--border-bronze)',
+                    backgroundImage:
+                      'linear-gradient(90deg, rgba(20,15,12,0.86) 0%, rgba(20,15,12,0.35) 100%), url(./assets/prisoner.png)',
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center 25%',
+                    imageRendering: 'pixelated',
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '0 10px',
+                  }}
+                >
+                  <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                    在押囚犯（{prisoners.length} 人）
+                  </strong>
+                </div>
+                {prisoners.map((p) => {
+                  const willEscape = !gov || gov.status > 2 || p.zhi + 10 > gov.zhi;
+                  const confirming = confirmExecuteId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        paddingBottom: 6,
+                        borderBottom: '1px solid #352a1e',
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Portrait generalId={p.id} width={32} />
+                        <span>
+                          <div>
+                            <strong>{p.name}</strong>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
+                              智{p.zhi} 仁{p.ren} · 忠{p.loyalty}
+                            </span>
+                          </div>
+                          {willEscape ? (
+                            <div style={{ fontSize: 11, color: '#f2a399' }}>
+                              ⚠ 換月將越獄（需智≥{p.zhi + 10}城守）
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 11, color: '#82e0aa' }}>城守看押穩固</div>
+                          )}
+                        </span>
+                      </span>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          className="btn-gold btn-sm"
+                          onClick={() => {
+                            setConfirmExecuteId(null);
+                            const r = handlePrisoner(state, city.id, p.id, 'recruit');
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          招降
+                        </button>
+                        <button
+                          className="btn-sm"
+                          onClick={() => {
+                            setConfirmExecuteId(null);
+                            const r = handlePrisoner(state, city.id, p.id, 'release');
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          釋放
+                        </button>
+                        <button
+                          className="btn-sm"
+                          style={{
+                            borderColor: confirming ? '#d96b59' : undefined,
+                            background: confirming ? '#73251b' : undefined,
+                            color: confirming ? '#fff' : '#f2a399',
+                          }}
+                          onClick={() => {
+                            if (!confirming) {
+                              setConfirmExecuteId(p.id);
+                              return;
+                            }
+                            setConfirmExecuteId(null);
+                            const r = handlePrisoner(state, city.id, p.id, 'execute');
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          {confirming ? '確認處斬' : '處斬'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

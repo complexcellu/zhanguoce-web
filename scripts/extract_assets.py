@@ -648,6 +648,12 @@ def build_retro_graphics(ws_dir: Path, pal: list[tuple[int, int, int]], public_d
         tiles_sheet.paste(ws2_opaque[tidx], (i * 32, 0))
     tiles_sheet.save(assets_dir / "battle_tiles.png", optimize=True)
 
+    winter_tile_indices = [97, 111, 112, 107, 113, 110, 103, 114, 114, 106]
+    winter_sheet = Image.new("RGB", (32 * len(winter_tile_indices), 21), (20, 18, 16))
+    for i, tidx in enumerate(winter_tile_indices):
+        winter_sheet.paste(ws2_opaque[tidx], (i * 32, 0))
+    winter_sheet.save(assets_dir / "battle_tiles_winter.png", optimize=True)
+
     flags_sheet = Image.new("RGBA", (32 * 9, 21), (0, 0, 0, 0))
     for i, fidx in enumerate(range(116, 125)):
         im = ws2_alpha[fidx]
@@ -674,9 +680,11 @@ def build_retro_graphics(ws_dir: Path, pal: list[tuple[int, int, int]], public_d
         events_sheet.paste(im, (c * 160, r * 85))
     events_sheet.save(assets_dir / "events_sheet.png", optimize=True)
 
-    # 3. WS6.KCU: defeat screen (#1, 408x200)
+    # 3. WS6.KCU: prisoner (#0), defeat screen (#1), execute (#2) (408x200 each)
     ws6_imgs = decode_kcu_4plane(ws_dir / "WS6.KCU", pal, transparent_black=False)
+    ws6_imgs[0].save(assets_dir / "prisoner.png", optimize=True)
     ws6_imgs[1].save(assets_dir / "defeat.png", optimize=True)
+    ws6_imgs[2].save(assets_dir / "execute.png", optimize=True)
 
     # 4. WS7.KCU: 9 country endings (#0..#8) + battle clash scene (#9) (408x200 each)
     ws7_imgs = decode_kcu_4plane(ws_dir / "WS7.KCU", pal, transparent_black=False)
@@ -684,7 +692,7 @@ def build_retro_graphics(ws_dir: Path, pal: list[tuple[int, int, int]], public_d
         ws7_imgs[cid - 1].save(assets_dir / f"ending_{cid}.png", optimize=True)
     ws7_imgs[9].save(assets_dir / "battle_clash.png", optimize=True)
 
-    print("Generated battle_tiles.png, battle_flags.png, clash_banners.png, events_sheet.png, defeat.png, battle_clash.png, ending_1..9.png")
+    print("Generated battle_tiles.png, battle_tiles_winter.png, battle_flags.png, clash_banners.png, events_sheet.png, prisoner.png, defeat.png, execute.png, battle_clash.png, ending_1..9.png")
 
 
 def main() -> None:

@@ -53,6 +53,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const selectedUnit = battle.units.find((u) => u.uid === selectedUid && u.troops > 0) ?? null;
 
   const isPlayerTurn = battle.result === 'ongoing' && battle.activeSide === playerSide;
+  const isWinter = state.month === 12 || state.month <= 2;
+  const tileSheetUrl = isWinter ? 'url(./assets/battle_tiles_winter.png)' : 'url(./assets/battle_tiles.png)';
 
   const reachableSet = useMemo(() => {
     if (!isPlayerTurn || !selectedUnit || selectedUnit.side !== playerSide || selectedUnit.acted || stratagemMode) {
@@ -165,6 +167,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
           <strong style={{ color: 'var(--accent-gold)', fontSize: 15 }}>
             {targetName}攻防戰（第 {battle.turn}/{battle.maxTurns} 回合）
           </strong>
+          {isWinter && (
+            <span className="badge" style={{ background: '#24455c', color: '#d8f0ff' }}>
+              ❄ 冬雪戰場
+            </span>
+          )}
           <span className="badge" style={{ background: atkCountry.color }}>
             攻：{atkCountry.name}（{GAME_DATA.formations[battle.attackerFormationId]?.name}）
           </span>
@@ -262,7 +269,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
                       style={{
                         position: 'absolute',
                         inset: 0,
-                        backgroundImage: 'url(./assets/battle_tiles.png)',
+                        backgroundImage: tileSheetUrl,
                         backgroundSize: '1000% 100%',
                         backgroundPosition: `${tilePosX} 0%`,
                         imageRendering: 'pixelated',
@@ -348,7 +355,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
                     width: 14,
                     height: 10,
                     borderRadius: 2,
-                    backgroundImage: 'url(./assets/battle_tiles.png)',
+                    backgroundImage: tileSheetUrl,
                     backgroundSize: '1000% 100%',
                     backgroundPosition: `${(Number(k) / 9) * 100}% 0%`,
                     imageRendering: 'pixelated',

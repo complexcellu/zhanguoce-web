@@ -163,7 +163,10 @@ export function executeCheat(
       }
       const generals = { ...state.generals };
       const oldPm = generals[co.pmId];
-      if (oldPm) generals[co.pmId] = { ...oldPm, status: 2 };
+      if (oldPm) {
+        const isCapGov = state.cities[oldPm.cityId]?.governorId === oldPm.id;
+        generals[co.pmId] = { ...oldPm, status: isCapGov ? 1 : 2 };
+      }
       generals[GUIGUZI_ID] = { ...guiguzi, status: 0, cityId: co.capitalId, loyalty: 100 };
       const next: GameState = {
         ...state,

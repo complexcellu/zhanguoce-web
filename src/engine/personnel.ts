@@ -164,13 +164,28 @@ export function handlePrisoner(
   state: GameState,
   cityId: number,
   prisonerId: number,
-  action: 'recruit' | 'release'
+  action: 'recruit' | 'release' | 'execute'
 ): { state: GameState; message: string } {
   const playerId = state.playerCountryId;
   const city = state.cities[cityId];
   const p = state.generals[prisonerId];
   if (!city || city.owner !== playerId || !p || p.cityId !== cityId || p.status !== 6) {
     return { state, message: '找不到該城囚犯。' };
+  }
+  if (action === 'execute') {
+    const next: GameState = {
+      ...state,
+      cities: {
+        ...state.cities,
+        [cityId]: { ...city, support: Math.max(1, city.support - 5) },
+      },
+      generals: {
+        ...state.generals,
+        [prisonerId]: { ...p, status: 5, troops: 0, chariots: 0, weaponRate: 0 },
+      },
+    };
+    const msg = `處斬囚犯 ${p.name}（${CITY_STATIC_MAP[cityId].name} 民心 −5）。`;
+    return { state: addLog(next, 'war', msg), message: msg };
   }
   if (action === 'release') {
     const next: GameState = {

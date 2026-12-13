@@ -624,6 +624,55 @@ export function runBattleAISide(state: GameState, battle: BattleState, side: 'at
     const u = cur.units.find((x) => x.uid === uid);
     if (!u || u.troops <= 0 || u.acted) continue;
 
+    const enemies = cur.units.filter((e) => e.side !== side && e.troops > 0);
+    const reachable = getReachableTiles(cur, uid);
+
+    // Retreat stance: head directly to side's withdrawal edge (col 0 for atk, col 14 for def)
+    if (u.stance === 'retreat') {
+      if (reachable.length > 0) {
+        const exitCol = side === 'atk' ? 0 : 14;
+        let bestTile = reachable[0];
+        let bestDist = Infinity;
+        for (const tile of reachable) {
+          const dist = Math.abs(tile.col - exitCol);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestTile = tile;
+          }
+        }
+        cur = moveBattleUnit(cur, uid, bestTile.row, bestTile.col);
+      } else {
+        cur = waitBattleUnit(cur, uid);
+      }
+      continue;
+    }
+
+    // Skirmish stance: cast stratagem if intelligent, or fall back when low on troops
+    if (u.stance === 'skirmish' && enemies.length > 0) {
+      const uGen = state.generals[u.generalId];
+      if ((uGen?.zhi ?? 50) >= 75 && Math.random() < 0.45) {
+        const sortedE = enemies.slice().sort((a, b) => b.troops - a.troops);
+        cur = castStratagem(state, cur, uid, sortedE[0].uid, sortedE[0].morale > 40 ? '謠言' : '離間');
+        continue;
+      }
+      if (u.troops < 25 && !(u.row === cityTile.row && u.col === cityTile.col) && reachable.length > 0) {
+        const nearest = enemies.slice().sort(
+          (a, b) => Math.abs(a.row - u.row) + Math.abs(a.col - u.col) - (Math.abs(b.row - u.row) + Math.abs(b.col - u.col))
+        )[0];
+        let bestTile = reachable[0];
+        let bestDist = -1;
+        for (const tile of reachable) {
+          const dist = Math.abs(tile.row - nearest.row) + Math.abs(tile.col - nearest.col);
+          if (dist > bestDist) {
+            bestDist = dist;
+            bestTile = tile;
+          }
+        }
+        cur = moveBattleUnit(cur, uid, bestTile.row, bestTile.col);
+        continue;
+      }
+    }
+
     // 1. If enemy adjacent/in range, attack weakest
     const targets = getAttackableTargets(cur, uid);
     if (targets.length > 0) {
@@ -637,19 +686,23 @@ export function runBattleAISide(state: GameState, battle: BattleState, side: 'at
       continue;
     }
 
-    // 2. Otherwise move toward nearest enemy (for atk, also toward city tile if close)
-    const enemies = cur.units.filter((e) => e.side !== side && e.troops > 0);
+    // Hold stance: keep position if no adjacent enemy
+    if (u.stance === 'hold') {
+      cur = waitBattleUnit(cur, uid);
+      continue;
+    }
+
+    // 2. Otherwise move toward nearest enemy (or city tile for attackers)
     if (enemies.length === 0) {
       cur = waitBattleUnit(cur, uid);
       continue;
     }
-    const reachable = getReachableTiles(cur, uid);
     if (reachable.length > 0 && !(u.isCityGarrison && u.row === cityTile.row && u.col === cityTile.col)) {
-      const goal =
-        side === 'atk' && Math.random() < 0.45
-          ? cityTile
-          : { row: enemies[0].row, col: enemies[0].col };
-      // Find closest enemy if not aiming at city
+      const aimCity = side === 'atk' && (u.stance === 'attack' ? Math.random() < 0.65 : Math.random() < 0.45);
+      const nearestEnemy = enemies.slice().sort(
+        (a, b) => Math.abs(a.row - u.row) + Math.abs(a.col - u.col) - (Math.abs(b.row - u.row) + Math.abs(b.col - u.col))
+      )[0];
+      const goal = aimCity ? cityTile : { row: nearestEnemy.row, col: nearestEnemy.col };
       let bestTile = reachable[0];
       let bestScore = Infinity;
       for (const tile of reachable) {
@@ -780,10 +833,13 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
     if (newGovId && generals[newGovId] && generals[newGovId].status === 2) {
       generals[newGovId] = { ...generals[newGovId], status: 1 };
     }
-    // Check if fromCity lost its governor
+    // Check if fromCity lost its governor and promote replacement general status to 1
     if (fromCity.governorId && generals[fromCity.governorId]?.cityId !== fromCity.id) {
       const rem = Object.values(generals).find((g) => g.cityId === fromCity.id && g.status <= 2);
       fromCity.governorId = rem?.id ?? 0;
+      if (rem && rem.status === 2) {
+        generals[rem.id] = { ...rem, status: 1 };
+      }
     }
 
     targetCity.owner = b.attackerCountryId;

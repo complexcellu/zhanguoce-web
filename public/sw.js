@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zhanguoce-web-v5';
+const CACHE_NAME = 'zhanguoce-web-v6';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -10,11 +10,14 @@ const CORE_ASSETS = [
   './assets/scene_1.png',
   './assets/scene_2.png',
   './assets/battle_tiles.png',
+  './assets/battle_tiles_winter.png',
   './assets/battle_flags.png',
   './assets/clash_banners.png',
   './assets/events_sheet.png',
   './assets/battle_clash.png',
+  './assets/prisoner.png',
   './assets/defeat.png',
+  './assets/execute.png',
   './assets/music.json',
   './assets/ending_1.png',
   './assets/ending_2.png',
