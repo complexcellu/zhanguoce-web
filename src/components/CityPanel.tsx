@@ -253,6 +253,15 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const neighborFriendlyCities = cityStat.neighbors
     .map((id) => state.cities[id])
     .filter((c) => c && c.owner === state.playerCountryId);
+  const neighborFriendlyIds = new Set(neighborFriendlyCities.map((c) => c.id));
+  const distantFriendlyCities = myCities.filter(
+    (c) => c.id !== city.id && !neighborFriendlyIds.has(c.id)
+  );
+  const allMoveTargets = [...neighborFriendlyCities, ...distantFriendlyCities];
+  const effectiveMoveDest = allMoveTargets.some((c) => c.id === moveDestId)
+    ? moveDestId
+    : (allMoveTargets[0]?.id ?? 0);
+  const isMoveDestAdjacent = neighborFriendlyIds.has(effectiveMoveDest);
 
   const slots = listSaveSlots();
 
@@ -605,37 +614,54 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                   </div>
                 )}
 
-                {/* Move army */}
-                {neighborFriendlyCities.length > 0 && (
+                {/* Move army / Transport supplies */}
+                {allMoveTargets.length > 0 && (
                   <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>移動軍隊 / 輸送物資</strong>
                     <select
                       className="form-select-input"
-                      value={moveDestId}
-                      onChange={(e) => setMoveDestId(Number(e.target.value))}
+                      value={effectiveMoveDest}
+                      onChange={(e) => {
+                        const dest = Number(e.target.value);
+                        setMoveDestId(dest);
+                        if (!neighborFriendlyIds.has(dest)) {
+                          setMoveSelGens([]);
+                        }
+                      }}
                     >
                       {neighborFriendlyCities.map((nc) => (
                         <option key={nc.id} value={nc.id}>
-                          目的地：{CITY_STATIC_MAP[nc.id].name}
+                          目的地：{CITY_STATIC_MAP[nc.id].name}（相鄰 · 可移將運糧）
+                        </option>
+                      ))}
+                      {distantFriendlyCities.map((dc) => (
+                        <option key={dc.id} value={dc.id}>
+                          目的地：{CITY_STATIC_MAP[dc.id].name}（遠距 · 僅運金糧）
                         </option>
                       ))}
                     </select>
+                    {!isMoveDestAdjacent && (
+                      <div style={{ fontSize: 11, color: '#f2c94c' }}>
+                        遠距城池僅可輸送黃金與軍糧（武將限移防至相鄰城池）。
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {cityGens.map((g) => {
-                        const checked = moveSelGens.includes(g.id);
+                        const checked = isMoveDestAdjacent && moveSelGens.includes(g.id);
                         const acted = !!g.acted;
+                        const disabled = acted || !isMoveDestAdjacent;
                         return (
                           <button
                             key={g.id}
                             className="btn-sm"
-                            disabled={acted}
+                            disabled={disabled}
                             onClick={() =>
                               setMoveSelGens((p) => (p.includes(g.id) ? p.filter((x) => x !== g.id) : [...p, g.id]))
                             }
                             style={{
                               borderColor: checked ? 'var(--accent-gold)' : undefined,
                               background: checked ? '#342719' : undefined,
-                              opacity: acted ? 0.5 : 1,
+                              opacity: disabled ? 0.5 : 1,
                             }}
                           >
                             {g.name}({g.troops * 100}){acted ? '·已動' : ''}
@@ -670,12 +696,13 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     <button
                       className="btn-sm"
                       onClick={() => {
-                        const r = moveArmy(state, city.id, moveDestId, moveSelGens, moveGold, moveGrain);
+                        const gens = isMoveDestAdjacent ? moveSelGens : [];
+                        const r = moveArmy(state, city.id, effectiveMoveDest, gens, moveGold, moveGrain);
                         setMoveSelGens([]);
                         onStateChange(r.state, r.message);
                       }}
                     >
-                      執行移防
+                      {isMoveDestAdjacent ? '執行移防 / 輸送' : '執行遠距運金糧'}
                     </button>
                   </div>
                 )}

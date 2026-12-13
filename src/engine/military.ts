@@ -205,7 +205,7 @@ export function repairWall(
   };
 }
 
-/** Move generals & supplies to an adjacent friendly city */
+/** Move generals (adjacent only) & supplies (any owned city) */
 export function moveArmy(
   state: GameState,
   fromCityId: number,
@@ -218,26 +218,35 @@ export function moveArmy(
   const toCity = state.cities[toCityId];
   const fromStat = CITY_STATIC_MAP[fromCityId];
   if (!fromCity || !toCity || fromCity.owner !== state.playerCountryId || toCity.owner !== state.playerCountryId) {
-    return { state, message: '僅能移動至我國相鄰城池。' };
+    return { state, message: '僅能移動或輸送至我國城池。' };
   }
-  if (!fromStat.neighbors.includes(toCityId)) {
-    return { state, message: '目標城池不相鄰。' };
+  if (fromCityId === toCityId) {
+    return { state, message: '不可對同一城池移防或輸送。' };
+  }
+  const isAdjacent = fromStat.neighbors.includes(toCityId);
+  if (!isAdjacent && generalIds.length > 0) {
+    return { state, message: '武將僅能移防至相鄰城池（輸送金／糧不限距離，請取消勾選武將）。' };
   }
   const toCount = getCityGenerals(state, toCityId).length;
-  if (toCount + generalIds.length > 20) {
+  if (isAdjacent && toCount + generalIds.length > 20) {
     return { state, message: '該城已容納不下!!（上限 20 將）' };
   }
   const co = state.countries[state.playerCountryId];
-  const filteredIds = generalIds.filter((gid) => {
-    const g = state.generals[gid];
-    if (!g || g.cityId !== fromCityId || g.status > 2 || g.acted) return false;
-    // 朝廷大臣不可隨意調離首都
-    if (fromCityId === co.capitalId && (gid === co.pmId || co.officials.includes(gid))) {
-      return false;
-    }
-    return true;
-  });
+  const filteredIds = isAdjacent
+    ? generalIds.filter((gid) => {
+        const g = state.generals[gid];
+        if (!g || g.cityId !== fromCityId || g.status > 2 || g.acted) return false;
+        // 朝廷大臣不可隨意調離首都
+        if (fromCityId === co.capitalId && (gid === co.pmId || co.officials.includes(gid))) {
+          return false;
+        }
+        return true;
+      })
+    : [];
   if (filteredIds.length === 0 && gold <= 0 && grain <= 0) {
+    if (!isAdjacent) {
+      return { state, message: '請輸入要輸送的黃金或軍糧數量。' };
+    }
     const anyActed = generalIds.some((gid) => state.generals[gid]?.acted);
     return {
       state,
@@ -249,6 +258,9 @@ export function moveArmy(
 
   const moveGold = clamp(Math.round(gold), 0, Math.min(fromCity.gold, 999 - toCity.gold));
   const moveGrain = clamp(Math.round(grain), 0, Math.min(fromCity.grain, 999 - toCity.grain));
+  if (filteredIds.length === 0 && moveGold === 0 && moveGrain === 0) {
+    return { state, message: '無法輸送（可能存量不足或目標城已達上限 999）。' };
+  }
   const generals = { ...state.generals };
   let newFromGov = fromCity.governorId;
   for (const gid of filteredIds) {
@@ -273,13 +285,14 @@ export function moveArmy(
     },
     generals,
   };
+  const destName = CITY_STATIC_MAP[toCityId].name;
+  const logMsg =
+    filteredIds.length > 0
+      ? `調遣 ${filteredIds.length} 位將領與金 ${moveGold}/糧 ${moveGrain} 由 ${fromStat.name} 移防 ${destName}。`
+      : `輸送黃金 ${moveGold} / 軍糧 ${moveGrain} 由 ${fromStat.name} 運往 ${destName}。`;
   return {
-    state: addLog(
-      next,
-      'info',
-      `調遣 ${filteredIds.length} 位將領與金 ${moveGold}/糧 ${moveGrain} 由 ${fromStat.name} 移防 ${CITY_STATIC_MAP[toCityId].name}。`
-    ),
-    message: `移防完成！`,
+    state: addLog(next, 'info', logMsg),
+    message: filteredIds.length > 0 ? '移防完成！' : `物資已運往 ${destName}！`,
   };
 }
 
