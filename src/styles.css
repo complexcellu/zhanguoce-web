@@ -168,6 +168,16 @@ button:disabled {
   max-height: 100%;
 }
 
+.main-workspace.workspace-strategic.map-collapsed {
+  grid-template-columns: 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.main-workspace.workspace-strategic.map-collapsed > .side-pane {
+  height: auto;
+}
+
 @media (max-width: 900px) {
   .main-workspace {
     grid-template-columns: 1fr;

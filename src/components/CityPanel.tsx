@@ -299,11 +299,11 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   };
 
   const tabs: Array<{ id: PanelTab; label: string; icon: React.ReactNode }> = [
-    { id: 'military', label: '軍事', icon: <Swords size={13} /> },
     { id: 'domestic', label: '內政', icon: <Landmark size={13} /> },
+    { id: 'military', label: '軍事', icon: <Swords size={13} /> },
+    { id: 'personnel', label: '人事', icon: <Users size={13} /> },
     { id: 'diplomacy', label: '外交', icon: <Globe size={13} /> },
     { id: 'intel', label: '情報', icon: <BarChart3 size={13} /> },
-    { id: 'personnel', label: '人事', icon: <Users size={13} /> },
     { id: 'system', label: '系統', icon: <Settings size={13} /> },
   ];
 
@@ -1135,6 +1135,85 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                 此城為 {ownerMeta.name} 領土，請切換至我國城池操作人事。
               </div>
             )}
+
+            {/* Free generals in city */}
+            {isMine && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <EventArt frame={9} width={76} height={40} />
+                  <div>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                      {cityStat.name} 在野賢才（{freeGens.length} 人）
+                    </strong>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      原版規則：使者「智」或「仁」須高於目標方可登庸（王詡須用秘技）
+                    </div>
+                  </div>
+                </div>
+
+                {freeGens.length > 0 && myGens.length > 0 && (
+                  <label style={{ fontSize: 12 }}>
+                    派遣禮聘使者（全國未行動將領皆可）
+                    <select
+                      className="form-select-input"
+                      value={effectiveRecruiterId}
+                      onChange={(e) => setRecruiterId(Number(e.target.value))}
+                    >
+                      {sortedRecruiters.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}（{CITY_STATIC_MAP[g.cityId]?.name ?? ''} 金{state.cities[g.cityId]?.gold ?? 0} · 智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {freeGens.length === 0 ? (
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本城目無在野人士。</span>
+                ) : (
+                  freeGens.map((fg) => {
+                    const isWangXu = fg.id === 92;
+                    const canBeat =
+                      !isWangXu &&
+                      !!effectiveRecruiter &&
+                      (effectiveRecruiter.zhi > fg.zhi || effectiveRecruiter.ren > fg.ren);
+                    return (
+                      <div key={fg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Portrait generalId={fg.id} width={32} />
+                          <span style={{ fontSize: 13 }}>
+                            <strong>{fg.name}</strong>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
+                              智{fg.zhi} 信{fg.xin} 仁{fg.ren} 勇{fg.yong}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                marginLeft: 6,
+                                color: isWangXu ? '#f2c94c' : canBeat ? '#82e0aa' : '#f2a399',
+                              }}
+                            >
+                              {isWangXu ? '須秘技' : canBeat ? '可禮聘 ✓' : '智仁不足'}
+                            </span>
+                          </span>
+                        </span>
+                        <button
+                          className="btn-gold btn-sm"
+                          disabled={myGens.length === 0 || !effectiveRecruiter || !!effectiveRecruiter.acted}
+                          onClick={() => {
+                            const r = recruitFreeGeneral(state, city.id, fg.id, effectiveRecruiterId);
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          {effectiveRecruiter?.acted ? '使者已動' : '禮聘 (20金)'}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
             {/* Dedicated City Governor Assignment Card */}
             {isMine && (
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderColor: 'var(--border-gold)' }}>
@@ -1275,84 +1354,6 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                       </button>
                     </div>
                   </>
-                )}
-              </div>
-            )}
-
-            {/* Free generals in city */}
-            {isMine && (
-              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <EventArt frame={9} width={76} height={40} />
-                  <div>
-                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
-                      {cityStat.name} 在野賢才（{freeGens.length} 人）
-                    </strong>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      原版規則：使者「智」或「仁」須高於目標方可登庸（王詡須用秘技）
-                    </div>
-                  </div>
-                </div>
-
-                {freeGens.length > 0 && myGens.length > 0 && (
-                  <label style={{ fontSize: 12 }}>
-                    派遣禮聘使者（全國未行動將領皆可）
-                    <select
-                      className="form-select-input"
-                      value={effectiveRecruiterId}
-                      onChange={(e) => setRecruiterId(Number(e.target.value))}
-                    >
-                      {sortedRecruiters.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}（{CITY_STATIC_MAP[g.cityId]?.name ?? ''} 金{state.cities[g.cityId]?.gold ?? 0} · 智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                {freeGens.length === 0 ? (
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本城目無在野人士。</span>
-                ) : (
-                  freeGens.map((fg) => {
-                    const isWangXu = fg.id === 92;
-                    const canBeat =
-                      !isWangXu &&
-                      !!effectiveRecruiter &&
-                      (effectiveRecruiter.zhi > fg.zhi || effectiveRecruiter.ren > fg.ren);
-                    return (
-                      <div key={fg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <Portrait generalId={fg.id} width={32} />
-                          <span style={{ fontSize: 13 }}>
-                            <strong>{fg.name}</strong>
-                            <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
-                              智{fg.zhi} 信{fg.xin} 仁{fg.ren} 勇{fg.yong}
-                            </span>
-                            <span
-                              style={{
-                                fontSize: 11,
-                                marginLeft: 6,
-                                color: isWangXu ? '#f2c94c' : canBeat ? '#82e0aa' : '#f2a399',
-                              }}
-                            >
-                              {isWangXu ? '須秘技' : canBeat ? '可禮聘 ✓' : '智仁不足'}
-                            </span>
-                          </span>
-                        </span>
-                        <button
-                          className="btn-gold btn-sm"
-                          disabled={myGens.length === 0 || !effectiveRecruiter || !!effectiveRecruiter.acted}
-                          onClick={() => {
-                            const r = recruitFreeGeneral(state, city.id, fg.id, effectiveRecruiterId);
-                            onStateChange(r.state, r.message);
-                          }}
-                        >
-                          {effectiveRecruiter?.acted ? '使者已動' : '禮聘 (20金)'}
-                        </button>
-                      </div>
-                    );
-                  })
                 )}
               </div>
             )}

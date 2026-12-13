@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Eye, EyeOff, Palette, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crown, Eye, EyeOff, Map as MapIcon, Palette, ZoomIn, ZoomOut } from 'lucide-react';
 import { CITY_STATIC_MAP, COUNTRY_META_MAP, GAME_DATA } from '../engine/data';
 import { getCityGenerals } from '../engine/init';
 import type { GameState } from '../engine/types';
@@ -7,6 +7,8 @@ import type { GameState } from '../engine/types';
 interface StrategicMapProps {
   state: GameState;
   selectedCityId: number;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   onSelectCity: (cityId: number) => void;
 }
 
@@ -30,6 +32,8 @@ function mixRgb(a: [number, number, number], b: [number, number, number], t: num
 export const StrategicMap: React.FC<StrategicMapProps> = ({
   state,
   selectedCityId,
+  collapsed,
+  onToggleCollapse,
   onSelectCity,
 }) => {
   const [zoom, setZoom] = useState(1);
@@ -169,8 +173,9 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
 
   return (
     <div className="panel map-pane strategic-map-pane" style={{ background: '#14110e' }}>
-      {/* Compact Map Toolbar */}
+      {/* Compact Map Toolbar / Collapse Header */}
       <div
+        onClick={collapsed ? onToggleCollapse : undefined}
         style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -178,60 +183,94 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           gap: 4,
           padding: '4px 6px',
           background: '#17120e',
-          borderBottom: '1px solid var(--border-bronze)',
+          borderBottom: collapsed ? 'none' : '1px solid var(--border-bronze)',
           flexWrap: 'wrap',
           flexShrink: 0,
+          cursor: collapsed ? 'pointer' : undefined,
         }}
       >
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button
-            className="btn-sm"
-            style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
-            onClick={() => setClassicPalette((v) => !v)}
-            title="切換現代古風色 / 1992 原版 EGA 色"
-          >
-            <Palette size={13} color="#d4af37" />
-            <span style={{ fontSize: 11 }}>{classicPalette ? '1992原色' : '古風配色'}</span>
-          </button>
-          <button
-            className="btn-sm"
-            style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
-            onClick={() => setShowLabels((v) => !v)}
-            title="顯示/隱藏城名與兵力標籤"
-          >
-            {showLabels ? <Eye size={13} /> : <EyeOff size={13} />}
-            <span style={{ fontSize: 11 }}>{showLabels ? '城名開' : '純原圖'}</span>
-          </button>
-        </div>
+        {collapsed ? (
+          <>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--accent-gold)', fontWeight: 700, paddingLeft: 2 }}>
+              <MapIcon size={13} color="#d4af37" />
+              戰略地圖（前{state.yearBC}年{state.month}月 · {selectedStatic?.name ?? ''}）
+            </span>
+            <button
+              className="btn-sm"
+              style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleCollapse();
+              }}
+              title="展開戰略地圖"
+            >
+              <ChevronDown size={13} />
+              <span style={{ fontSize: 11 }}>展開地圖</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
+                onClick={() => setClassicPalette((v) => !v)}
+                title="切換現代古風色 / 1992 原版 EGA 色"
+              >
+                <Palette size={13} color="#d4af37" />
+                <span style={{ fontSize: 11 }}>{classicPalette ? '1992原色' : '古風配色'}</span>
+              </button>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
+                onClick={() => setShowLabels((v) => !v)}
+                title="顯示/隱藏城名與兵力標籤"
+              >
+                {showLabels ? <Eye size={13} /> : <EyeOff size={13} />}
+                <span style={{ fontSize: 11 }}>{showLabels ? '城名開' : '純原圖'}</span>
+              </button>
+            </div>
 
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button
-            className="btn-sm"
-            style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
-            onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
-          >
-            <ZoomOut size={13} />
-          </button>
-          <button
-            className="btn-sm"
-            style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
-            onClick={() => setZoom(1)}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            className="btn-sm"
-            style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
-            onClick={() => setZoom((z) => Math.min(2.25, Number((z + 0.25).toFixed(2))))}
-          >
-            <ZoomIn size={13} />
-          </button>
-        </div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
+                onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
+              >
+                <ZoomOut size={13} />
+              </button>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
+                onClick={() => setZoom(1)}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
+                onClick={() => setZoom((z) => Math.min(2.25, Number((z + 0.25).toFixed(2))))}
+              >
+                <ZoomIn size={13} />
+              </button>
+              <button
+                className="btn-sm"
+                style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
+                onClick={onToggleCollapse}
+                title="收合戰略地圖"
+              >
+                <ChevronUp size={13} />
+                <span style={{ fontSize: 11 }}>收合</span>
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Scrollable/Zoomable 1992 Flood-Filled Map */}
       <div
         style={{
+          display: collapsed ? 'none' : 'block',
           minHeight: 0,
           width: '100%',
           overflow: 'auto',
@@ -366,7 +405,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       {/* Country Legend Footer */}
       <div
         style={{
-          display: 'flex',
+          display: collapsed ? 'none' : 'flex',
           gap: 8,
           flexWrap: 'wrap',
           padding: '5px 10px',

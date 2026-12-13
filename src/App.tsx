@@ -30,7 +30,8 @@ const CHEAT_KEY_SEQUENCES: Array<{ seq: string[]; id: CheatId }> = [
 export const App: React.FC = () => {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [selectedCityId, setSelectedCityId] = useState<number>(1);
-  const [activeTab, setActiveTab] = useState<PanelTab>('military');
+  const [activeTab, setActiveTab] = useState<PanelTab>('domestic');
+  const [mapCollapsed, setMapCollapsed] = useState(false);
   const [invasionTarget, setInvasionTarget] = useState<{ from: number; to: number } | null>(null);
   const [showLogs, setShowLogs] = useState(false);
   const [showCheats, setShowCheats] = useState(false);
@@ -56,7 +57,7 @@ export const App: React.FC = () => {
     const st = createNewGame(scenarioId, countryId);
     const cap = st.countries[countryId]?.capitalId || getCountryCities(st, countryId)[0]?.id || 1;
     setSelectedCityId(cap);
-    setActiveTab('military');
+    setActiveTab('domestic');
     setGameState(st);
     saveAutosave(st);
     playTone('chime', st.settings.soundEnabled);
@@ -65,7 +66,7 @@ export const App: React.FC = () => {
   const handleLoadGame = (st: GameState) => {
     const cap = st.countries[st.playerCountryId]?.capitalId || getCountryCities(st, st.playerCountryId)[0]?.id || 1;
     setSelectedCityId(cap);
-    setActiveTab('military');
+    setActiveTab('domestic');
     setGameState(st);
     saveAutosave(st);
     showToastMsg('進度載入完成！');
@@ -212,10 +213,12 @@ export const App: React.FC = () => {
         onToggleBgm={toggleBgmSetting}
       />
 
-      <main className="main-workspace workspace-strategic">
+      <main className={`main-workspace workspace-strategic${mapCollapsed ? ' map-collapsed' : ''}`}>
         <StrategicMap
           state={gameState}
           selectedCityId={selectedCityId}
+          collapsed={mapCollapsed}
+          onToggleCollapse={() => setMapCollapsed((v) => !v)}
           onSelectCity={(cid) => {
             playTone('click', gameState.settings.soundEnabled);
             setSelectedCityId(cid);
