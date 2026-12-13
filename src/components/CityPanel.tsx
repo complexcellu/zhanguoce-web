@@ -631,12 +631,12 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     >
                       {neighborFriendlyCities.map((nc) => (
                         <option key={nc.id} value={nc.id}>
-                          目的地：{CITY_STATIC_MAP[nc.id].name}（相鄰 · 可移將運糧）
+                          目的地：{CITY_STATIC_MAP[nc.id].name}（可移將）
                         </option>
                       ))}
                       {distantFriendlyCities.map((dc) => (
                         <option key={dc.id} value={dc.id}>
-                          目的地：{CITY_STATIC_MAP[dc.id].name}（遠距 · 僅運金糧）
+                          目的地：{CITY_STATIC_MAP[dc.id].name}（僅運金糧）
                         </option>
                       ))}
                     </select>
