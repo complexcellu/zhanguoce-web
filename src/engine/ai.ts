@@ -16,29 +16,77 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
     const ownedCities = getCountryCities(cur, cid);
     if (ownedCities.length === 0) continue;
 
-    // 1. Ensure PM, officials & governors are appointed
+    // 1. Ensure PM & officials are stationed in capital (WS.EXE 0x10e0f..0x10e8b & 0x2832b)
     let countryGens = getCountryGenerals(cur, cid);
-    if (countryGens.length > 0) {
-      let coCopy = { ...co };
+    if (countryGens.length > 0 && co.capitalId > 0) {
+      let coCopy = { ...co, officials: [...co.officials] as [number, number, number, number] };
       let changed = false;
-      if (!coCopy.pmId || cur.generals[coCopy.pmId]?.status > 2 || cur.cities[cur.generals[coCopy.pmId]?.cityId ?? 0]?.owner !== cid) {
-        const bestPm = countryGens.slice().sort((a, b) => b.zhi - a.zhi)[0];
-        cur = {
-          ...cur,
-          generals: { ...cur.generals, [bestPm.id]: { ...bestPm, status: 0, cityId: coCopy.capitalId } },
-        };
-        coCopy.pmId = bestPm.id;
-        changed = true;
+      const capGens = countryGens.filter((g) => g.cityId === coCopy.capitalId);
+
+      // PM replacement (must be in capital, becomes capital governor, never in officials[])
+      if (
+        !coCopy.pmId ||
+        cur.generals[coCopy.pmId]?.status > 2 ||
+        cur.generals[coCopy.pmId]?.cityId !== coCopy.capitalId
+      ) {
+        const pool = capGens.length > 0 ? capGens : countryGens;
+        const bestPm = pool.slice().sort((a, b) => b.zhi - a.zhi)[0];
+        if (bestPm) {
+          const generals = { ...cur.generals };
+          const cities = { ...cur.cities };
+          const oldCapId = bestPm.cityId;
+          if (oldCapId !== coCopy.capitalId && cities[oldCapId]?.governorId === bestPm.id) {
+            const remOld = Object.values(generals).find((g) => g.cityId === oldCapId && g.id !== bestPm.id && g.status <= 2);
+            cities[oldCapId] = { ...cities[oldCapId], governorId: remOld?.id ?? 0 };
+            if (remOld && remOld.status === 2) generals[remOld.id] = { ...remOld, status: 1 };
+          }
+          const cap = cities[coCopy.capitalId];
+          if (cap) {
+            if (cap.governorId && cap.governorId !== bestPm.id && generals[cap.governorId]?.status === 1) {
+              generals[cap.governorId] = { ...generals[cap.governorId], status: 2 };
+            }
+            cities[coCopy.capitalId] = { ...cap, governorId: bestPm.id };
+          }
+          generals[bestPm.id] = { ...bestPm, status: 0, cityId: coCopy.capitalId };
+          coCopy.pmId = bestPm.id;
+          coCopy.officials = coCopy.officials.map((o) => (o === bestPm.id ? 0 : o)) as [number, number, number, number];
+          cur = { ...cur, cities, generals };
+          changed = true;
+        }
       }
+
+      // Officials replacement (must be in capital, exclude PM)
+      const latestGens = getCountryGenerals(cur, cid);
+      const latestCapNonPm = latestGens.filter((g) => g.cityId === coCopy.capitalId && g.id !== coCopy.pmId);
+      const latestAllNonPm = latestGens.filter((g) => g.id !== coCopy.pmId);
       const offCopy = [...coCopy.officials] as [number, number, number, number];
       for (let s = 0; s < 4; s++) {
         const curOff = offCopy[s];
         const og = curOff ? cur.generals[curOff] : undefined;
-        if (!curOff || !og || og.status > 2 || cur.cities[og.cityId]?.owner !== cid) {
-          const sorted = countryGens.slice().sort((a, b) => (s === 0 ? b.yong - a.yong : b.zhi - a.zhi));
-          if (sorted[0]) {
-            offCopy[s] = sorted[0].id;
+        if (!curOff || !og || og.status > 2 || og.cityId !== coCopy.capitalId || curOff === coCopy.pmId) {
+          const pool = latestCapNonPm.length > 0 ? latestCapNonPm : latestAllNonPm;
+          const sorted = pool.slice().sort((a, b) => (s === 0 ? b.yong - a.yong : b.zhi - a.zhi));
+          const pick = sorted[0];
+          if (pick) {
+            if (pick.cityId !== coCopy.capitalId) {
+              const generals = { ...cur.generals };
+              const cities = { ...cur.cities };
+              const prevCity = pick.cityId;
+              generals[pick.id] = { ...pick, cityId: coCopy.capitalId, status: 2 };
+              if (cities[prevCity]?.governorId === pick.id) {
+                const rem = Object.values(generals).find((g) => g.cityId === prevCity && g.status <= 2);
+                cities[prevCity] = { ...cities[prevCity], governorId: rem?.id ?? 0 };
+                if (rem && rem.status === 2) generals[rem.id] = { ...rem, status: 1 };
+              }
+              cur = { ...cur, cities, generals };
+            }
+            offCopy[s] = pick.id;
             changed = true;
+          } else {
+            if (offCopy[s] !== 0) {
+              offCopy[s] = 0;
+              changed = true;
+            }
           }
         }
       }
@@ -126,8 +174,13 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
       let bestAttack: { from: number; to: number; gens: number[]; score: number } | null = null;
 
       for (const city of getCountryCities(cur, cid)) {
+        const latestCo = cur.countries[cid];
         const atkGens = getCityGenerals(cur, city.id)
-          .filter((g) => g.troops >= 25)
+          .filter(
+            (g) =>
+              g.troops >= 25 &&
+              !(city.id === latestCo?.capitalId && (g.id === latestCo.pmId || latestCo.officials.includes(g.id)))
+          )
           .sort((a, b) => b.troops - a.troops);
         if (atkGens.length === 0 || city.grain < 40) continue;
 

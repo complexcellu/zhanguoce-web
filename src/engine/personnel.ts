@@ -9,29 +9,40 @@ export function appointPM(state: GameState, generalId: number): { state: GameSta
   if (!gen || gen.status > 2 || state.cities[gen.cityId]?.owner !== playerId) {
     return { state, message: '僅可任命本國在朝武將為相國。' };
   }
-  const generals = { ...state.generals };
-  if (co.pmId && generals[co.pmId]) {
-    const oldPm = generals[co.pmId];
-    generals[co.pmId] = { ...oldPm, status: state.cities[oldPm.cityId]?.governorId === oldPm.id ? 1 : 2 };
+  if (gen.cityId !== co.capitalId) {
+    return { state, message: '僅可任命駐守國都的在朝武將為宰相（請先將外城將領移防回國都）。' };
   }
-  // Move new PM to capital & clear any governor role if moved
+  const generals = { ...state.generals };
+  if (co.pmId && co.pmId !== generalId && generals[co.pmId]) {
+    const oldPm = generals[co.pmId];
+    generals[co.pmId] = { ...oldPm, status: 2 };
+  }
   const cities = { ...state.cities };
-  if (gen.cityId !== co.capitalId && cities[gen.cityId]?.governorId === gen.id) {
-    cities[gen.cityId] = { ...cities[gen.cityId], governorId: 0 };
+  const cap = cities[co.capitalId];
+  if (cap) {
+    if (cap.governorId && cap.governorId !== generalId && cap.governorId !== co.pmId && generals[cap.governorId]) {
+      const oldGov = generals[cap.governorId];
+      if (oldGov.status === 1) {
+        generals[cap.governorId] = { ...oldGov, status: 2 };
+      }
+    }
+    cities[co.capitalId] = { ...cap, governorId: generalId };
   }
   generals[generalId] = { ...gen, status: 0, cityId: co.capitalId };
+  // WS.EXE 0x28373..0x283bc: clear any central official slots previously held by the new PM
+  const officials = co.officials.map((o) => (o === generalId ? 0 : o)) as [number, number, number, number];
   const next: GameState = {
     ...state,
     cities,
     generals,
     countries: {
       ...state.countries,
-      [playerId]: { ...co, pmId: generalId },
+      [playerId]: { ...co, pmId: generalId, officials },
     },
   };
   return {
-    state: addLog(next, 'info', `任 ${gen.name} 為宰相！`),
-    message: `已任命 ${gen.name} 為宰相。`,
+    state: addLog(next, 'info', `任 ${gen.name} 為宰相（兼任國都城守）！`),
+    message: `已任命 ${gen.name} 為宰相（兼任國都城守）。`,
   };
 }
 
@@ -45,6 +56,12 @@ export function appointOfficial(
   const gen = state.generals[generalId];
   if (!gen || gen.status > 2 || state.cities[gen.cityId]?.owner !== playerId) {
     return { state, message: '僅可委任本國在朝武將。' };
+  }
+  if (gen.cityId !== co.capitalId) {
+    return { state, message: '僅可委任駐守國都的在朝武將為中央大官（請先將外城將領移防回國都）。' };
+  }
+  if (generalId === co.pmId || gen.status === 0) {
+    return { state, message: '宰相不可兼任四大官（依 1992 原版規則）。' };
   }
   const officials = [...co.officials] as [number, number, number, number];
   officials[slotIndex] = generalId;
@@ -68,10 +85,14 @@ export function appointGovernor(
   generalId: number
 ): { state: GameState; message: string } {
   const playerId = state.playerCountryId;
+  const co = state.countries[playerId];
   const city = state.cities[cityId];
   const gen = state.generals[generalId];
   if (!city || city.owner !== playerId) {
     return { state, message: '非我國領地。' };
+  }
+  if (cityId === co?.capitalId && co.pmId > 0) {
+    return { state, message: '國都城守由宰相兼任，欲更換國都城守請直接任命新宰相。' };
   }
   if (!gen || gen.cityId !== cityId || gen.status > 2) {
     return { state, message: '僅可委任駐守該城的武將為城守。' };

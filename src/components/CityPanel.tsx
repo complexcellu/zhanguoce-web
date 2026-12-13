@@ -208,9 +208,18 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const sortedEnvoys = myGens;
   const sortedRecruiters = cityGens;
 
+  const myCo = state.countries[state.playerCountryId];
+  const capitalId = myCo?.capitalId ?? 0;
+  const capitalName = CITY_STATIC_MAP[capitalId]?.name ?? '國都';
+  const capitalGens = getCityGenerals(state, capitalId);
+
   const effectiveMilGen = cityGens.some((g) => g.id === milGenId) ? milGenId : firstUnactedCityGen;
   const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : firstUnactedMyGen;
-  const effectivePersGen = myGens.some((g) => g.id === persTargetGen) ? persTargetGen : (myGens[0]?.id ?? 0);
+  const effectivePersGen = capitalGens.some((g) => g.id === persTargetGen)
+    ? persTargetGen
+    : (capitalGens[0]?.id ?? 0);
+  const effectivePersGenObj = state.generals[effectivePersGen];
+  const isPersGenPm = !!effectivePersGen && effectivePersGen === myCo?.pmId;
   const effectiveRecruiterId = cityGens.some((g) => g.id === recruiterId)
     ? recruiterId
     : firstUnactedCityGen;
@@ -1114,12 +1123,17 @@ export const CityPanel: React.FC<CityPanelProps> = ({
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderColor: 'var(--border-gold)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
-                    委任 {cityStat.name} 城守
+                    委任 {cityStat.name} 城守 / 本城人事
                   </strong>
                   <span style={{ fontSize: 12, color: '#f2c94c' }}>
                     現任：{gov ? gov.name : '虛位'}
                   </span>
                 </div>
+                {city.id === capitalId && (myCo?.pmId ?? 0) > 0 && (
+                  <div style={{ fontSize: 12, color: '#f2c94c', background: '#261e14', padding: '6px 8px', borderRadius: 4 }}>
+                    國都城守依 1992 原版由宰相（{state.generals[myCo.pmId]?.name ?? ''}）自動兼任（欲更換國都城守請於下方更換宰相）。
+                  </div>
+                )}
                 {cityGens.length === 0 ? (
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     本城目前無在朝武將，請先從鄰城「移動軍隊」調派將領或登庸在野賢才。
@@ -1147,15 +1161,31 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                         );
                       })}
                     </select>
-                    <button
-                      className="btn-gold btn-sm"
-                      onClick={() => {
-                        const r = appointGovernor(state, city.id, effectiveGovPick);
-                        onStateChange(r.state, r.message);
-                      }}
-                    >
-                      確認委任 {state.generals[effectiveGovPick]?.name ?? ''} 為 {cityStat.name} 城守
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {!(city.id === capitalId && (myCo?.pmId ?? 0) > 0) && (
+                        <button
+                          className="btn-gold btn-sm"
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            const r = appointGovernor(state, city.id, effectiveGovPick);
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          委任 {state.generals[effectiveGovPick]?.name ?? ''} 為 {cityStat.name} 城守
+                        </button>
+                      )}
+                      <button
+                        className="btn-sm"
+                        disabled={!effectiveGovPick || effectiveGovPick === myCo?.pmId}
+                        title={effectiveGovPick === myCo?.pmId ? '不可驅逐宰相' : undefined}
+                        onClick={() => {
+                          const r = exileGeneral(state, effectiveGovPick);
+                          onStateChange(r.state, r.message);
+                        }}
+                      >
+                        驅逐出境
+                      </button>
+                    </div>
                   </>
                 )}
               </div>
@@ -1163,66 +1193,82 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
             {/* Central court */}
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>朝廷任免（宰相與四大官）</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>朝廷任免（宰相與四大官）</strong>
+                {capitalId > 0 && selectedCityId !== capitalId && (
+                  <button
+                    className="btn-sm"
+                    style={{ minHeight: 24, padding: '2px 8px', fontSize: 11 }}
+                    onClick={() => onSelectCity(capitalId)}
+                  >
+                    前往國都 {capitalName}
+                  </button>
+                )}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                原版規則：宰相與四大官皆須為「國都（{capitalName}）」駐將；宰相兼任國都城守且不兼四大官（外城將領須先移防回國都）。
+              </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                宰相：<strong style={{ color: '#f2c94c' }}>{state.generals[state.countries[state.playerCountryId].pmId]?.name ?? '虛位'}</strong>
+                宰相：<strong style={{ color: '#f2c94c' }}>{state.generals[myCo.pmId]?.name ?? '虛位'}</strong>
                 {' · '}
-                {OFFICIAL_TITLES.map((t, i) => `${t}：${state.generals[state.countries[state.playerCountryId].officials[i]]?.name ?? '無'}`).join(' · ')}
+                {OFFICIAL_TITLES.map((t, i) => `${t}：${state.generals[myCo.officials[i]]?.name ?? '無'}`).join(' · ')}
               </div>
-              <select
-                className="form-select-input"
-                value={effectivePersGen}
-                onChange={(e) => setPersTargetGen(Number(e.target.value))}
-              >
-                {myGens.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}（{CITY_STATIC_MAP[g.cityId]?.name} · 智{g.zhi} 信{g.xin} 勇{g.yong} 權{g.power ?? 0}）
-                  </option>
-                ))}
-              </select>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  className="btn-sm"
-                  onClick={() => {
-                    const r = appointPM(state, effectivePersGen);
-                    onStateChange(r.state, r.message);
-                  }}
-                >
-                  任命宰相
-                </button>
-                <button
-                  className="btn-sm"
-                  onClick={() => {
-                    const r = exileGeneral(state, effectivePersGen);
-                    onStateChange(r.state, r.message);
-                  }}
-                >
-                  驅逐出境
-                </button>
-              </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <select
-                  className="form-select-input"
-                  value={officialSlot}
-                  onChange={(e) => setOfficialSlot(Number(e.target.value) as 0 | 1 | 2 | 3)}
-                >
-                  {OFFICIAL_TITLES.map((t, idx) => (
-                    <option key={t} value={idx}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="btn-sm"
-                  style={{ whiteSpace: 'nowrap' }}
-                  onClick={() => {
-                    const r = appointOfficial(state, officialSlot, effectivePersGen);
-                    onStateChange(r.state, r.message);
-                  }}
-                >
-                  委任大官
-                </button>
-              </div>
+              {capitalGens.length === 0 ? (
+                <span style={{ fontSize: 12, color: '#f2a399' }}>
+                  國都 {capitalName} 目前無在朝武將，請先從鄰城移防調回將領。
+                </span>
+              ) : (
+                <>
+                  <select
+                    className="form-select-input"
+                    value={effectivePersGen}
+                    onChange={(e) => setPersTargetGen(Number(e.target.value))}
+                  >
+                    {capitalGens.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}（國都 · 智{g.zhi} 勇{g.yong} 仁{g.ren} 信{g.xin} 權{g.power ?? 0}{g.id === myCo.pmId ? ' · 現任宰相' : ''}）
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn-sm"
+                      disabled={!effectivePersGen}
+                      onClick={() => {
+                        const r = appointPM(state, effectivePersGen);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      任命 {effectivePersGenObj?.name ?? ''} 為宰相
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <select
+                      className="form-select-input"
+                      value={officialSlot}
+                      onChange={(e) => setOfficialSlot(Number(e.target.value) as 0 | 1 | 2 | 3)}
+                    >
+                      {OFFICIAL_TITLES.map((t, idx) => (
+                        <option key={t} value={idx}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="btn-sm"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={!effectivePersGen || isPersGenPm}
+                      title={isPersGenPm ? '宰相不可兼任四大官' : undefined}
+                      onClick={() => {
+                        const r = appointOfficial(state, officialSlot, effectivePersGen);
+                        onStateChange(r.state, r.message);
+                      }}
+                    >
+                      {isPersGenPm ? '宰相不兼大官' : '委任大官'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Free generals in city */}

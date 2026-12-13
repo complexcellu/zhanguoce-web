@@ -211,11 +211,29 @@ export function reassignCapitalIfLost(state: GameState, countryId: number): Game
   }
   if (state.cities[co.capitalId]?.owner !== countryId) {
     const newCap = owned.slice().sort((a, b) => b.population - a.population)[0];
+    const cities = { ...state.cities };
+    const generals = { ...state.generals };
+    const pmId = co.pmId;
+    if (pmId > 0 && generals[pmId] && generals[pmId].status <= 2) {
+      generals[pmId] = { ...generals[pmId], status: 0, cityId: newCap.id };
+      const oldGov = newCap.governorId;
+      if (oldGov && oldGov !== pmId && generals[oldGov]?.status === 1) {
+        generals[oldGov] = { ...generals[oldGov], status: 2 };
+      }
+      cities[newCap.id] = { ...newCap, governorId: pmId };
+    }
+    const nextOffs = co.officials.map((oid) => {
+      if (!oid || oid === pmId) return 0;
+      const og = generals[oid];
+      return og && og.status <= 2 && og.cityId === newCap.id ? oid : 0;
+    }) as [number, number, number, number];
     return {
       ...state,
+      cities,
+      generals,
       countries: {
         ...state.countries,
-        [countryId]: { ...co, capitalId: newCap.id },
+        [countryId]: { ...co, capitalId: newCap.id, officials: nextOffs },
       },
     };
   }

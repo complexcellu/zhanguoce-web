@@ -290,19 +290,64 @@ export function moveCapital(
   if (city.gold < 100) {
     return { state, message: '遷都需消耗該城黃金 100。' };
   }
+
+  // Exact WS.EXE 0x1386a..0x13953:
+  // 1) PM moves to new capital & becomes new capital's governor (status = 0)
+  // 2) Old capital's governor becomes the remaining general if any (or 0)
+  // 3) Officials not stationed in the new capital are cleared to 0
+  const cities = { ...state.cities };
+  const generals = { ...state.generals };
+  const oldCapId = co.capitalId;
+  const pmId = co.pmId;
+
+  if (pmId > 0 && generals[pmId] && generals[pmId].status <= 2) {
+    generals[pmId] = { ...generals[pmId], status: 0, cityId };
+  }
+
+  if (oldCapId && cities[oldCapId] && cities[oldCapId].governorId === pmId) {
+    const remOld = Object.values(generals).find((g) => g.cityId === oldCapId && g.status <= 2);
+    cities[oldCapId] = { ...cities[oldCapId], governorId: remOld?.id ?? 0 };
+    if (remOld && remOld.status === 2) {
+      generals[remOld.id] = { ...remOld, status: 1 };
+    }
+  }
+
+  const prevNewCapGovId = city.governorId;
+  if (prevNewCapGovId > 0 && prevNewCapGovId !== pmId && generals[prevNewCapGovId]?.status === 1) {
+    generals[prevNewCapGovId] = { ...generals[prevNewCapGovId], status: 2 };
+  }
+  cities[cityId] = {
+    ...city,
+    gold: city.gold - 100,
+    governorId: pmId > 0 && generals[pmId]?.status <= 2 ? pmId : city.governorId,
+  };
+
+  let clearedCount = 0;
+  const nextOfficials = co.officials.map((oid) => {
+    if (!oid) return 0;
+    const og = generals[oid];
+    if (!og || og.status > 2 || og.cityId !== cityId) {
+      clearedCount++;
+      return 0;
+    }
+    return oid;
+  }) as [number, number, number, number];
+
   const next: GameState = {
     ...state,
-    cities: {
-      ...state.cities,
-      [cityId]: { ...city, gold: city.gold - 100 },
-    },
+    cities,
+    generals,
     countries: {
       ...state.countries,
-      [state.playerCountryId]: { ...co, capitalId: cityId },
+      [state.playerCountryId]: { ...co, capitalId: cityId, officials: nextOfficials },
     },
   };
   const name = CITY_STATIC_MAP[cityId].name;
-  return { state: addLog(next, 'info', `我國遷都至 ${name}！`), message: `已遷都至 ${name}。` };
+  const suffix = clearedCount > 0 ? '（未駐新都之大官已自動解職）' : '';
+  return {
+    state: addLog(next, 'info', `我國遷都至 ${name}！${suffix}`),
+    message: `已遷都至 ${name}。${suffix}`,
+  };
 }
 
 export function processMonthTurn(state: GameState, rng: () => number = Math.random): GameState {

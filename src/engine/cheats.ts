@@ -162,18 +162,32 @@ export function executeCheat(
         return { state, ok: false, message: '條件未符：王詡（鬼谷子）目前並非在野狀態。' };
       }
       const generals = { ...state.generals };
+      const cities = { ...state.cities };
       const oldPm = generals[co.pmId];
       if (oldPm) {
-        const isCapGov = state.cities[oldPm.cityId]?.governorId === oldPm.id;
-        generals[co.pmId] = { ...oldPm, status: isCapGov ? 1 : 2 };
+        generals[co.pmId] = { ...oldPm, status: 2 };
       }
       generals[GUIGUZI_ID] = { ...guiguzi, status: 0, cityId: co.capitalId, loyalty: 100 };
+      if (cities[co.capitalId]) {
+        const oldGovId = cities[co.capitalId].governorId;
+        if (oldGovId && oldGovId !== co.pmId && oldGovId !== GUIGUZI_ID && generals[oldGovId]?.status === 1) {
+          generals[oldGovId] = { ...generals[oldGovId], status: 2 };
+        }
+        cities[co.capitalId] = { ...cities[co.capitalId], governorId: GUIGUZI_ID };
+      }
+      const nextOfficials = co.officials.map((o) => (o === GUIGUZI_ID ? 0 : o)) as [
+        number,
+        number,
+        number,
+        number,
+      ];
       const next: GameState = {
         ...state,
+        cities,
         generals,
         countries: {
           ...state.countries,
-          [playerId]: { ...co, pmId: GUIGUZI_ID },
+          [playerId]: { ...co, pmId: GUIGUZI_ID, officials: nextOfficials },
         },
       };
       const msg = `秘技〈鬼谷子朝政〉發動！鬼谷先師 王詡 降臨 ${CITY_STATIC_MAP[co.capitalId].name} 出任宰相！`;

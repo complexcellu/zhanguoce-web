@@ -863,17 +863,17 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
     }
   }
 
-  // Clear PM / official posts whose holders were captured (status 6), freed (status 3), or no longer belong to the country
+  // Clear PM / official posts whose holders are no longer stationed in the country's capital
   for (const coId of [b.attackerCountryId, b.defenderCountryId]) {
     const co = countries[coId];
     if (!co) continue;
     const isValidOfficeHolder = (gid: number) => {
       if (!gid) return false;
       const g = generals[gid];
-      return !!g && g.status <= 2 && cities[g.cityId]?.owner === coId;
+      return !!g && g.status <= 2 && co.capitalId > 0 && g.cityId === co.capitalId && cities[g.cityId]?.owner === coId;
     };
     const nextPm = isValidOfficeHolder(co.pmId) ? co.pmId : 0;
-    const nextOffs = co.officials.map((oid) => (isValidOfficeHolder(oid) ? oid : 0)) as [
+    const nextOffs = co.officials.map((oid) => (oid !== nextPm && isValidOfficeHolder(oid) ? oid : 0)) as [
       number,
       number,
       number,
