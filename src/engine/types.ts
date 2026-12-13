@@ -167,7 +167,7 @@ export interface GameState {
   winnerCountryId: number | null;
   logs: LogEntry[];
   nextLogId: number;
-  lastEventVisual?: { frame: number; title: string; detail: string } | null;
+  lastEventVisual?: { frame: number; title: string; detail: string; imageUrl?: string } | null;
   settings: {
     soundEnabled: boolean;
     animEnabled: boolean;

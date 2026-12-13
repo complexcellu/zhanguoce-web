@@ -173,6 +173,7 @@ export function handlePrisoner(
     return { state, message: '找不到該城囚犯。' };
   }
   if (action === 'execute') {
+    const msg = `處斬囚犯 ${p.name}（${CITY_STATIC_MAP[cityId].name} 民心 −5）。`;
     const next: GameState = {
       ...state,
       cities: {
@@ -183,8 +184,13 @@ export function handlePrisoner(
         ...state.generals,
         [prisonerId]: { ...p, status: 5, troops: 0, chariots: 0, weaponRate: 0 },
       },
+      lastEventVisual: {
+        frame: 8,
+        imageUrl: './assets/execute.png',
+        title: `處斬囚犯 ${p.name}`,
+        detail: msg,
+      },
     };
-    const msg = `處斬囚犯 ${p.name}（${CITY_STATIC_MAP[cityId].name} 民心 −5）。`;
     return { state: addLog(next, 'war', msg), message: msg };
   }
   if (action === 'release') {

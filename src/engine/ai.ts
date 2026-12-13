@@ -21,7 +21,7 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
     if (countryGens.length > 0) {
       let coCopy = { ...co };
       let changed = false;
-      if (!coCopy.pmId || cur.generals[coCopy.pmId]?.status > 2) {
+      if (!coCopy.pmId || cur.generals[coCopy.pmId]?.status > 2 || cur.cities[cur.generals[coCopy.pmId]?.cityId ?? 0]?.owner !== cid) {
         const bestPm = countryGens.slice().sort((a, b) => b.zhi - a.zhi)[0];
         cur = {
           ...cur,
@@ -33,7 +33,8 @@ export function runAICountriesTurn(state: GameState, rng: () => number = Math.ra
       const offCopy = [...coCopy.officials] as [number, number, number, number];
       for (let s = 0; s < 4; s++) {
         const curOff = offCopy[s];
-        if (!curOff || cur.generals[curOff]?.status > 2) {
+        const og = curOff ? cur.generals[curOff] : undefined;
+        if (!curOff || !og || og.status > 2 || cur.cities[og.cityId]?.owner !== cid) {
           const sorted = countryGens.slice().sort((a, b) => (s === 0 ? b.yong - a.yong : b.zhi - a.zhi));
           if (sorted[0]) {
             offCopy[s] = sorted[0].id;

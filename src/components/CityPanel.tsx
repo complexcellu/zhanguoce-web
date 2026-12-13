@@ -371,7 +371,23 @@ export const CityPanel: React.FC<CityPanelProps> = ({
               background: '#221a12',
             }}
           >
-            <EventArt frame={state.lastEventVisual.frame} width={84} height={45} />
+            {state.lastEventVisual.imageUrl ? (
+              <img
+                src={state.lastEventVisual.imageUrl}
+                alt={state.lastEventVisual.title}
+                style={{
+                  width: 84,
+                  height: 45,
+                  objectFit: 'cover',
+                  borderRadius: 4,
+                  border: '1px solid var(--border-gold)',
+                  imageRendering: 'pixelated',
+                  flexShrink: 0,
+                }}
+              />
+            ) : (
+              <EventArt frame={state.lastEventVisual.frame} width={84} height={45} />
+            )}
             <div style={{ minWidth: 0, flex: 1 }}>
               <strong style={{ fontSize: 13, color: '#f2c94c' }}>{state.lastEventVisual.title}</strong>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>

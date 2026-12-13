@@ -743,7 +743,6 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
   let countries = { ...state.countries };
 
   const targetCity = { ...cities[b.targetCityId] };
-  const fromCity = { ...cities[b.fromCityId] };
   const targetName = CITY_STATIC_MAP[b.targetCityId].name;
 
   // Update attacker generals
@@ -833,14 +832,6 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
     if (newGovId && generals[newGovId] && generals[newGovId].status === 2) {
       generals[newGovId] = { ...generals[newGovId], status: 1 };
     }
-    // Check if fromCity lost its governor and promote replacement general status to 1
-    if (fromCity.governorId && generals[fromCity.governorId]?.cityId !== fromCity.id) {
-      const rem = Object.values(generals).find((g) => g.cityId === fromCity.id && g.status <= 2);
-      fromCity.governorId = rem?.id ?? 0;
-      if (rem && rem.status === 2) {
-        generals[rem.id] = { ...rem, status: 1 };
-      }
-    }
 
     targetCity.owner = b.attackerCountryId;
     targetCity.adminMode = b.attackerCountryId === state.playerCountryId ? 0 : 1;
@@ -848,7 +839,6 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
     targetCity.governorId = newGovId;
     targetCity.support = Math.max(25, targetCity.support - 10);
     cities[b.targetCityId] = targetCity;
-    cities[b.fromCityId] = fromCity;
 
     const atkName = COUNTRY_META_MAP[b.attackerCountryId].name;
     nextLogsMsg = `${atkName} 攻佔 ${targetName}！`;
@@ -857,6 +847,39 @@ export function applyBattleOutcomeToGameState(state: GameState): GameState {
     cities[b.targetCityId] = targetCity;
     const defName = COUNTRY_META_MAP[b.defenderCountryId].name;
     nextLogsMsg = `${defName} 成功擊退進犯 ${targetName} 之敵軍！`;
+  }
+
+  // Ensure fromCity & targetCity governors remain valid (handles captured/moved commanders in both win and loss)
+  for (const checkCityId of [b.fromCityId, b.targetCityId]) {
+    const c = cities[checkCityId];
+    if (!c) continue;
+    const curGov = c.governorId ? generals[c.governorId] : undefined;
+    if (c.governorId && (!curGov || curGov.cityId !== c.id || curGov.status > 2)) {
+      const rem = Object.values(generals).find((g) => g.cityId === c.id && g.status <= 2);
+      cities[checkCityId] = { ...c, governorId: rem?.id ?? 0 };
+      if (rem && rem.status === 2) {
+        generals[rem.id] = { ...rem, status: 1 };
+      }
+    }
+  }
+
+  // Clear PM / official posts whose holders were captured (status 6), freed (status 3), or no longer belong to the country
+  for (const coId of [b.attackerCountryId, b.defenderCountryId]) {
+    const co = countries[coId];
+    if (!co) continue;
+    const isValidOfficeHolder = (gid: number) => {
+      if (!gid) return false;
+      const g = generals[gid];
+      return !!g && g.status <= 2 && cities[g.cityId]?.owner === coId;
+    };
+    const nextPm = isValidOfficeHolder(co.pmId) ? co.pmId : 0;
+    const nextOffs = co.officials.map((oid) => (isValidOfficeHolder(oid) ? oid : 0)) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    countries[coId] = { ...co, pmId: nextPm, officials: nextOffs };
   }
 
   let next: GameState = {
