@@ -79,19 +79,24 @@ export const STATUS_LABELS: Record<number, string> = {
 
 export const OFFICIAL_TITLES = ['大將軍', '大司農', '大司商', '大司洪'] as const;
 
+/** 1992 WS.EXE DS:0x0d40 / DS:0x0edc 八陣基礎戰力權重（魚鱗/鶴翼/雁行/長蛇=1, 偃月=2, 弓矢=3, 衡軛=4, 八方=5） */
+export const FORMATION_POWER = [1, 1, 1, 1, 2, 3, 4, 5] as const;
+
+/** 1992 WS.EXE DS:0x0AEA 十種地形防禦加權與移動消耗（255 = 不可通行） */
 export const TERRAIN_META: Record<
   number,
-  { name: string; moveCost: number; defBonus: number; color: string; stroke: string }
+  { name: string; moveCost: number; defBonus: number; defVal: number; impassable: boolean; color: string; stroke: string }
 > = {
-  1: { name: '平原', moveCost: 1, defBonus: 0, color: '#2b3324', stroke: '#3c4732' },
-  2: { name: '丘陵', moveCost: 2, defBonus: 15, color: '#3b3725', stroke: '#524c34' },
-  3: { name: '林地', moveCost: 2, defBonus: 20, color: '#1d3324', stroke: '#2c4d36' },
-  4: { name: '河川', moveCost: 3, defBonus: -10, color: '#1c3242', stroke: '#2b4d66' },
-  5: { name: '山地', moveCost: 3, defBonus: 25, color: '#3c3128', stroke: '#57473a' },
-  6: { name: '城池', moveCost: 1, defBonus: 35, color: '#4d2b24', stroke: '#b83b2a' },
-  7: { name: '荒地', moveCost: 1, defBonus: 0, color: '#352f28', stroke: '#4c4338' },
-  8: { name: '峻嶺', moveCost: 4, defBonus: 30, color: '#2d2624', stroke: '#4b403c' },
-  9: { name: '險關', moveCost: 2, defBonus: 40, color: '#45352b', stroke: '#d4af37' },
+  0: { name: '邊界', moveCost: 255, defBonus: 0, defVal: 255, impassable: true, color: '#141210', stroke: '#221e1a' },
+  1: { name: '平原', moveCost: 1, defBonus: 2, defVal: 2, impassable: false, color: '#2b3324', stroke: '#3c4732' },
+  2: { name: '丘陵', moveCost: 2, defBonus: 3, defVal: 3, impassable: false, color: '#3b3725', stroke: '#524c34' },
+  3: { name: '荒原', moveCost: 2, defBonus: 1, defVal: 1, impassable: false, color: '#352f28', stroke: '#4c4338' },
+  4: { name: '山地', moveCost: 3, defBonus: 3, defVal: 3, impassable: false, color: '#3c3128', stroke: '#57473a' },
+  5: { name: '峻嶺', moveCost: 255, defBonus: 0, defVal: 255, impassable: true, color: '#241e1c', stroke: '#3b322e' },
+  6: { name: '城池', moveCost: 3, defBonus: 4, defVal: 4, impassable: false, color: '#4d2b24', stroke: '#b83b2a' },
+  7: { name: '沼澤', moveCost: 2, defBonus: 1, defVal: 1, impassable: false, color: '#1f332c', stroke: '#2e4d42' },
+  8: { name: '河川', moveCost: 3, defBonus: 1, defVal: 1, impassable: false, color: '#1c3242', stroke: '#2b4d66' },
+  9: { name: '深潭', moveCost: 255, defBonus: 0, defVal: 255, impassable: true, color: '#132230', stroke: '#1f3a52' },
 };
 
 export const STANCE_META: Record<

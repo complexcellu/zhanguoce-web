@@ -49,6 +49,8 @@ export function performDiplomacy(
   const relEntry = state.diplomacy[playerId]?.[targetCountryId] ?? { relation: 50, status: 0 };
   const pPower = getCountrySummary(state, playerId).powerScore;
   const tPower = getCountrySummary(state, targetCountryId).powerScore;
+  const pPm = pCo.pmId ? state.generals[pCo.pmId] : undefined;
+  const tPm = tCo.pmId ? state.generals[tCo.pmId] : undefined;
   const envoyScore = envoy.zhi * 0.6 + envoy.xin * 0.4;
 
   const setRel = (a: number, b: number, rel: number, status: TreatyStatus) => {
@@ -62,14 +64,26 @@ export function performDiplomacy(
 
   switch (action) {
     case 'friendly_visit': {
-      if (cap.gold < 30) return { state, message: '國都黃金不足 30。', accepted: false };
-      const gain = Math.round(8 + envoyScore / 10);
+      // Exact WS.EXE 0x14219..0x1439c: keep >= 5 gold in capital, transfer gift = 30 to target capital
+      if (cap.gold < 35) return { state, message: '國都黃金不足 35（須保留至少 5 金）。', accepted: false };
+      const gift = 30;
+      const gain = Math.max(
+        5,
+        Math.round(
+          Math.min(0.1, gift / Math.max(5, tCap.gold * 2)) * 150 +
+            (envoy.zhi + (envoy.power ?? 50) > (tPm?.zhi ?? 50) ? 5 : 0)
+        )
+      );
       const next: GameState = {
         ...state,
-        cities: { ...state.cities, [cap.id]: { ...cap, gold: cap.gold - 30 } },
+        cities: {
+          ...state.cities,
+          [cap.id]: { ...cap, gold: cap.gold - gift },
+          [tCap.id]: { ...tCap, gold: clamp(tCap.gold + gift, 0, 999) },
+        },
         diplomacy: setRel(playerId, targetCountryId, relEntry.relation + gain, relEntry.status),
       };
-      const msg = `${envoy.name} 奉金 30 出使 ${tName} 親善訪問，邦交提升至 ${clamp(relEntry.relation + gain, 0, 100)}。`;
+      const msg = `${envoy.name} 奉金 ${gift} 出使 ${tName} 親善訪問，邦交提升至 ${clamp(relEntry.relation + gain, 0, 100)}。`;
       return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
     }
 
@@ -93,8 +107,10 @@ export function performDiplomacy(
 
     case 'intimidate': {
       if (relEntry.status === 2) return { state, message: '交戰中無法威嚇降伏。', accepted: false };
+      // Exact WS.EXE 0x14411..0x1461f: score = (pmZhi / 100) * (pPower / tPower) >= 5.0 (allied) or 3.0
       const ratio = pPower / Math.max(1, tPower);
-      const success = ratio > 1.75 && envoyScore + ratio * 20 > 110;
+      const score = ((pPm?.zhi ?? envoy.zhi) / 100) * ratio;
+      const success = score >= (relEntry.status === 1 ? 5.0 : 3.0);
       if (success) {
         const next: GameState = {
           ...state,
@@ -208,10 +224,12 @@ export function performDiplomacy(
       if (cap.gold < 40) return { state, message: '離間需黃金 40。', accepted: false };
       const c3Name = COUNTRY_META_MAP[thirdCountryId].name;
       const cur = state.diplomacy[targetCountryId]?.[thirdCountryId] ?? { relation: 50, status: 0 };
-      const ok = envoy.zhi >= 70;
+      // Exact WS.EXE 0x15033..0x15090
+      const drop = Math.round(envoy.zhi / 10 + (envoy.zhi - (tPm?.zhi ?? 50)) / 10);
+      const ok = envoy.zhi >= (tPm?.zhi ?? 50) && drop > 0;
       if (ok) {
-        const drop = Math.round(18 + (envoy.zhi - 60) * 0.4);
-        const newRel = clamp(cur.relation - drop, 0, 100);
+        const actualDrop = Math.max(5, drop);
+        const newRel = clamp(cur.relation - actualDrop, 0, 100);
         const newStatus: TreatyStatus = newRel < 25 ? 0 : cur.status;
         const next: GameState = {
           ...state,
@@ -237,7 +255,10 @@ export function performDiplomacy(
         return { state, message: `需先與 ${tName} 締結不戰同盟，始可邀其聯軍。`, accepted: false };
       }
       const c3Name = COUNTRY_META_MAP[thirdCountryId].name;
-      const ok = relEntry.relation + envoyScore * 0.3 >= 80;
+      // Exact WS.EXE 0x14dc9..0x14e9a
+      const ok =
+        (pPower / Math.max(1, tPower)) * envoy.zhi >= (tPm?.zhi ?? 50) &&
+        envoy.ren >= (tPm?.ren ?? 50) - 10;
       if (ok) {
         const next: GameState = {
           ...state,

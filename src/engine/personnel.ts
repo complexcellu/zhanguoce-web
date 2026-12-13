@@ -1,5 +1,5 @@
 import { CITY_STATIC_MAP, OFFICIAL_TITLES } from './data';
-import { addLog } from './init';
+import { addLog, getCityGenerals } from './init';
 import type { GameState } from './types';
 
 export function appointPM(state: GameState, generalId: number): { state: GameState; message: string } {
@@ -112,26 +112,37 @@ export function recruitFreeGeneral(
   if (!recruiter || recruiter.cityId !== cityId || recruiter.status > 2) {
     return { state, message: '請指派同城武將前往禮聘。', success: false };
   }
+  if (getCityGenerals(state, cityId).length >= 20) {
+    return { state, message: '該城已容納不下!!（上限 20 將）', success: false };
+  }
+  if (target.id === 92) {
+    return { state, message: '王詡（鬼谷子）隱居不出，僅能透過〈鬼谷子朝政〉秘技延攬。', success: false };
+  }
   if (city.gold < 20) return { state, message: '禮聘需城池黃金 20。', success: false };
 
-  // 王詡(鬼谷子) 極難常規禮聘（仍留些微機會或秘技）
-  const baseChance = target.id === 92 ? 12 : 45 + (recruiter.ren + recruiter.xin) / 4 - target.zhi / 4;
-  const success = Math.random() * 100 < Math.max(15, baseChance);
+  // Exact 1992 WS.EXE (0x287db..0x28825): recruiter.ren > target.ren || recruiter.zhi > target.zhi
+  const success = recruiter.ren > target.ren || recruiter.zhi > target.zhi;
   const cities = { ...state.cities, [cityId]: { ...city, gold: city.gold - 20 } };
 
   if (success) {
+    const newLoyalty = Math.max(10, Math.min(99, 100 - target.loyalty));
     const next: GameState = {
       ...state,
       cities,
       generals: {
         ...state.generals,
-        [targetGenId]: { ...target, status: 2, loyalty: 75, troops: Math.max(target.troops, 10) },
+        [targetGenId]: {
+          ...target,
+          status: 2,
+          loyalty: newLoyalty,
+          troops: Math.max(target.troops, 0),
+        },
       },
     };
-    const msg = `${target.name} 在 ${CITY_STATIC_MAP[cityId].name} 投奔我國!!`;
+    const msg = `${target.name} 在 ${CITY_STATIC_MAP[cityId].name} 投奔我國!!（初始忠誠 ${newLoyalty}）`;
     return { state: addLog(next, 'info', msg), message: msg, success: true };
   }
-  const msg = `${recruiter.name} 禮聘 ${target.name} 未果。`;
+  const msg = `${recruiter.name} 智仁未勝過 ${target.name}（智${target.zhi}/仁${target.ren}），禮聘未果。`;
   return { state: addLog({ ...state, cities }, 'info', msg), message: msg, success: false };
 }
 
@@ -158,15 +169,19 @@ export function handlePrisoner(
     const msg = `釋放囚犯 ${p.name}，流落 ${CITY_STATIC_MAP[cityId].name} 在野。`;
     return { state: addLog(next, 'info', msg), message: msg };
   }
-  // 招降
+  if (getCityGenerals(state, cityId).length >= 20) {
+    return { state, message: '該城已容納不下!!（上限 20 將）' };
+  }
+  // Exact 1992 check against city governor: gov.ren > p.ren || gov.zhi > p.zhi || p.loyalty <= 30
   const gov = state.generals[city.governorId];
-  const chance = 45 + ((gov?.ren ?? 60) + (gov?.xin ?? 60)) / 5 - p.loyalty / 3;
-  if (Math.random() * 100 < Math.max(20, chance)) {
+  const success = (gov ? gov.ren > p.ren || gov.zhi > p.zhi : false) || p.loyalty <= 30;
+  if (success) {
+    const newLoyalty = Math.max(10, Math.min(99, 100 - p.loyalty));
     const next: GameState = {
       ...state,
       generals: {
         ...state.generals,
-        [prisonerId]: { ...p, status: 2, loyalty: 68, troops: 0, chariots: 0 },
+        [prisonerId]: { ...p, status: 2, loyalty: newLoyalty, troops: 0, chariots: 0 },
       },
     };
     const msg = `成功招降 ${p.name} 歸順我國!!`;

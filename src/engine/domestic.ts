@@ -54,12 +54,12 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
   const pmZhi = pm?.zhi ?? 0;
   const govZhi = gov?.zhi ?? 0;
 
-  const rawBudget = city.budget ?? Math.max(10, Math.floor(city.gold / 8));
+  const rawBudget = city.budget ?? Math.max(10, Math.trunc(city.gold / 8));
   const effBudget =
     city.adminMode === 0
       ? Math.min(city.gold, Math.max(0, rawBudget))
       : gov
-      ? Math.min(city.gold, Math.floor(govZhi / 3))
+      ? Math.min(city.gold, Math.trunc(govZhi / 3))
       : 0;
 
   const officials = country?.officials ?? [0, 0, 0, 0];
@@ -70,7 +70,7 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
   const totalWeight = weights.reduce((a, b) => a + b, 0);
 
   // Percentage allocation (matches 0x10636 + remainder adjustment)
-  const pcts = weights.map((w) => (totalWeight > 0 ? Math.floor((w * 100) / totalWeight) : 0));
+  const pcts = weights.map((w) => (totalWeight > 0 ? Math.trunc((w * 100) / totalWeight) : 0));
   if (totalWeight > 0) {
     let rem = 100 - pcts.reduce((a, b) => a + b, 0);
     for (let i = 0; i < 4 && rem > 0; i++) {
@@ -82,7 +82,7 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
   }
 
   // Budget share per ministry (matches 0x107ae)
-  const shares = weights.map((w) => (totalWeight > 0 ? Math.floor((effBudget * w) / totalWeight) : 0));
+  const shares = weights.map((w) => (totalWeight > 0 ? Math.trunc((effBudget * w) / totalWeight) : 0));
 
   const areaLabels = ['軍隊訓練', '農業開發', '市鎮商業', '防洪建設'] as const;
   const ministries: MinistryForecast[] = ([0, 1, 2, 3] as const).map((i) => {
@@ -90,7 +90,7 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
     const off = gid ? state.generals[gid] : undefined;
     const share = shares[i];
     if (!off) {
-      const d = clamp(Math.floor(pmZhi / 10) - 19, -9, 10);
+      const d = clamp(Math.trunc(pmZhi / 10) - 19, -9, 10);
       return {
         slotIndex: i,
         officialTitle: OFFICIAL_TITLES[i],
@@ -107,13 +107,13 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
     const concurrentCount = officials.filter((id) => id === gid).length;
     const effZhi =
       concurrentCount > 1
-        ? Math.floor(off.zhi / concurrentCount) + Math.floor(off.zhi / 4)
+        ? Math.trunc(off.zhi / concurrentCount) + Math.trunc(off.zhi / 4)
         : off.zhi;
 
     let delta =
-      Math.floor((off.xin * share) / 100) +
-      Math.floor(effZhi / 10) +
-      Math.floor(pmZhi / 10) -
+      Math.trunc((off.xin * share) / 100) +
+      Math.trunc(effZhi / 10) +
+      Math.trunc(pmZhi / 10) -
       15;
     if (share <= 0) delta -= 4;
     delta = clamp(delta, -9, 10);
@@ -131,12 +131,10 @@ export function calculateDomesticForecast(state: GameState, cityId: number): Dom
     };
   });
 
-  const loyaltyDelta = gov ? Math.floor(govZhi / 10) - 4 : 0;
-  const supportDelta = clamp(
-    Math.floor(((gov?.ren ?? 50) + (pm?.ren ?? 50)) / 30) - 3 + (effBudget >= 10 ? 1 : -1),
-    -5,
-    6
-  );
+  const loyaltyDelta = gov ? Math.trunc(govZhi / 10) - 4 : 0;
+  // Exact WS.EXE 0x10963..0x109e2: trunc(gov.ren / 10) + trunc(sumDelta / 4) - 7
+  const sumDelta = ministries.reduce((s, m) => s + m.delta, 0);
+  const supportDelta = (gov ? Math.trunc(gov.ren / 10) : 0) + Math.trunc(sumDelta / 4) - 7;
 
   return {
     cityId,
@@ -387,9 +385,8 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
       city.grain = clamp(city.grain + city.agriculture * 3, 0, 999);
     }
 
-    // Population growth (max 30000 per WS.EXE 0xc37e)
-    const popGrowth = Math.max(1, Math.round(city.population * (0.004 + city.support / 15000)));
-    city.population = clamp(city.population + popGrowth, 100, 30000);
+    // Population growth (exact WS.EXE 0xc357..0xc3b2: trunc(pop/11)*12, cap 30000)
+    city.population = clamp(Math.trunc(city.population / 11) * 12, 100, 30000);
 
     // Vassal tribute (if suzerain exists, transfer 5 gold from capital)
     if (country.suzerainId && cid === country.capitalId && city.gold >= 10) {
@@ -412,46 +409,72 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
     pushLog('info', '九月秋季豐收！全國各城軍糧收成（農業×3）入倉。');
   }
 
-  // 2. Random disasters / harvest
-  if (rng() < 0.2) {
+  // 2. Random seasonal disasters / harvest (WS.EXE 0xe055..0xe5fa)
+  const eventChance =
+    nextMonth >= 9 && nextMonth <= 11 ? 0.12 : nextMonth === 12 ? 0.08 : 0.05;
+  if (rng() < eventChance) {
     const aliveCities = Object.values(cities).filter((c) => c.owner >= 1 && c.owner <= 9);
     if (aliveCities.length > 0) {
       const target = aliveCities[Math.floor(rng() * aliveCities.length)];
-      const cname = CITY_STATIC_MAP[target.id].name;
+      const affectedIds = [target.id];
+      for (const nid of CITY_STATIC_MAP[target.id].neighbors) {
+        if (cities[nid]?.owner === target.owner && rng() < 0.5) {
+          affectedIds.push(nid);
+        }
+      }
+
       const roll = rng();
-      if (roll < 0.22) {
-        cities[target.id] = { ...target, grain: clamp(target.grain + 80, 0, 999), support: clamp(target.support + 5, 1, 100) };
-        if (target.owner === state.playerCountryId) pushLog('info', `${cname} 喜獲豐收!! 軍糧與民心上升。`);
-      } else if (roll < 0.42) {
-        const dmg = Math.max(4, Math.round((100 - target.floodControl) * 0.24));
-        cities[target.id] = {
-          ...target,
-          agriculture: clamp(target.agriculture - dmg, 1, 999),
-          population: clamp(target.population - dmg * 3, 100, 30000),
-        };
-        if (target.owner === state.playerCountryId) pushLog('disaster', `${cname} 發生水災!! 農業受損 ${dmg}（防洪率可減災）。`);
-      } else if (roll < 0.58) {
-        cities[target.id] = { ...target, grain: clamp(target.grain - 35, 0, 999), support: clamp(target.support - 3, 1, 100) };
-        if (target.owner === state.playerCountryId) pushLog('disaster', `${cname} 遭遇旱災!! 軍糧減產。`);
-      } else if (roll < 0.72 && (nextMonth === 12 || nextMonth <= 2)) {
-        if (target.owner === state.playerCountryId) pushLog('disaster', `${cname} 大雪紛飛!! 行軍作戰受阻。`);
-      } else if (roll < 0.86) {
-        cities[target.id] = { ...target, agriculture: clamp(target.agriculture - 12, 1, 999) };
-        if (target.owner === state.playerCountryId) pushLog('disaster', `${cname} 發生蝗災!! 農田受損。`);
-      } else if (target.support < 55) {
-        cities[target.id] = { ...target, gold: clamp(target.gold - 25, 0, 999), wall: clamp(target.wall - 5, 5, 140) };
-        if (target.owner === state.playerCountryId) pushLog('disaster', `${cname} 民心不穩引發民亂!!`);
+      if (roll < 0.28) {
+        // Harvest event (0xe531..0xe59b): grain += agri*2, gold += comm*2
+        for (const aid of affectedIds) {
+          const ac = cities[aid];
+          cities[aid] = {
+            ...ac,
+            grain: clamp(ac.grain + ac.agriculture * 2, 0, 999),
+            gold: clamp(ac.gold + ac.commerce * 2, 0, 999),
+          };
+          if (ac.owner === state.playerCountryId) {
+            pushLog('info', `${CITY_STATIC_MAP[aid].name} 喜獲豐收!! 軍糧＋農業×2、黃金＋商業×2。`);
+          }
+        }
+      } else {
+        const isSnow = nextMonth === 12 || nextMonth <= 2;
+        const disasterName =
+          roll < 0.52 ? '水災' : roll < 0.72 ? '旱災' : isSnow && roll < 0.85 ? '大雪' : '蝗災';
+        // High floodControl mitigates floods before they strike
+        const mitigated = disasterName === '水災' && target.floodControl >= 80 && rng() < 0.65;
+        if (mitigated) {
+          if (target.owner === state.playerCountryId) {
+            pushLog('info', `${CITY_STATIC_MAP[target.id].name} 堤防穩固，成功抵禦水患!!`);
+          }
+        } else {
+          // Exact WS.EXE 0xe475..0xe52f disaster ratios
+          for (const aid of affectedIds) {
+            const ac = cities[aid];
+            cities[aid] = {
+              ...ac,
+              support: Math.max(1, Math.trunc(ac.support / 6) * 5),
+              population: Math.max(100, Math.trunc(ac.population / 10) * 9),
+              agriculture: Math.max(1, Math.trunc(ac.agriculture / 3) * 2),
+              commerce: Math.max(1, Math.trunc(ac.commerce / 3) * 2),
+              floodControl: Math.max(1, Math.trunc(ac.floodControl / 3) * 2),
+            };
+            if (ac.owner === state.playerCountryId) {
+              pushLog('disaster', `${CITY_STATIC_MAP[aid].name} 發生${disasterName}!! 民心、人口與農商建設受損。`);
+            }
+          }
+        }
       }
     }
   }
 
-  // 3. Historical general arrivals & natural aging (once a year in Jan)
+  // 3. Historical general arrivals (80%) & natural aging (70% at lifespan) in Jan (WS.EXE 0xd938..0xdf69)
   const countries = { ...state.countries };
   if (nextMonth === 1) {
     for (const gidStr of Object.keys(generals)) {
       const gid = Number(gidStr);
       const g = generals[gid];
-      if (g.status === 4 && nextYearBC <= g.appearYearBC) {
+      if (g.status === 4 && nextYearBC <= g.appearYearBC && rng() < 0.8) {
         const destCity = cities[g.cityId] ? g.cityId : 1;
         generals[gid] = { ...g, status: 3, cityId: destCity };
         if (cities[destCity]?.owner === state.playerCountryId) {
@@ -459,7 +482,7 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
         }
       } else if (g.status <= 3) {
         const nextAge = g.ageYears + 1;
-        if (g.lifespan < 120 && nextAge > g.lifespan + 12 && rng() < 0.25) {
+        if (g.lifespan < 120 && nextAge >= g.lifespan && rng() < 0.7) {
           generals[gid] = { ...g, status: 5, troops: 0, chariots: 0 };
           const owner = cities[g.cityId]?.owner;
           if (owner === state.playerCountryId) {

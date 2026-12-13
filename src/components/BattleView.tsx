@@ -3,17 +3,19 @@ import { FastForward, Play, Shield, Sparkles, Swords } from 'lucide-react';
 import {
   attackBattleUnit,
   autoResolveBattle,
+  calcClashDamage,
   calcCombatAdvantage,
   castStratagem,
   endBattleSideTurn,
   getAttackableTargets,
   getReachableTiles,
+  getUnitMaxMove,
   moveBattleUnit,
   runBattleAISide,
   setUnitStance,
   waitBattleUnit,
 } from '../engine/battle';
-import { CITY_STATIC_MAP, COUNTRY_META_MAP, GAME_DATA, STANCE_META, TERRAIN_META } from '../engine/data';
+import { CITY_STATIC_MAP, COUNTRY_META_MAP, FORMATION_POWER, GAME_DATA, STANCE_META, TERRAIN_META } from '../engine/data';
 import type { BattleState, GameState, TacticStance } from '../engine/types';
 import { Portrait } from './Portrait';
 
@@ -197,8 +199,15 @@ export const BattleView: React.FC<BattleViewProps> = ({
                     style={{
                       backgroundColor: tMeta.color,
                       borderColor: terr === 6 ? '#b83b2a' : tMeta.stroke,
+                      backgroundImage: tMeta.impassable
+                        ? 'repeating-linear-gradient(45deg, rgba(0,0,0,0.35), rgba(0,0,0,0.35) 3px, rgba(255,255,255,0.06) 3px, rgba(255,255,255,0.06) 6px)'
+                        : undefined,
                     }}
-                    title={`${tMeta.name}（防+${tMeta.defBonus}% / 移動耗${tMeta.moveCost}）`}
+                    title={
+                      tMeta.impassable
+                        ? `${tMeta.name}（不可通行）`
+                        : `${tMeta.name}（地形加權 +${tMeta.defVal} / 移動耗${tMeta.moveCost}）`
+                    }
                     onClick={() => handleCellClick(r, c)}
                   >
                     {unit ? (
@@ -224,8 +233,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
                         <span style={{ fontSize: 8, color: '#f6d56f' }}>{unit.troops}</span>
                       </div>
                     ) : (
-                      <span style={{ fontSize: 8, color: 'rgba(236,226,206,0.38)' }}>
-                        {terr === 6 ? '城' : terr === 9 ? '關' : terr === 4 ? '河' : ''}
+                      <span style={{ fontSize: 8, color: tMeta.impassable ? 'rgba(242,163,153,0.45)' : 'rgba(236,226,206,0.38)' }}>
+                        {terr === 6 ? '城' : terr === 5 ? '嶺×' : terr === 9 ? '潭×' : terr === 8 ? '河' : ''}
                       </span>
                     )}
                   </div>
@@ -287,20 +296,32 @@ export const BattleView: React.FC<BattleViewProps> = ({
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
                       兵力 <strong style={{ color: '#ece2ce' }}>{selectedUnit.troops * 100}</strong> ·
                       士氣 <strong style={{ color: '#f2c94c' }}>{selectedUnit.morale}</strong> ·
-                      戰車 <strong style={{ color: '#ece2ce' }}>{selectedUnit.chariots}</strong>
+                      戰車 <strong style={{ color: '#ece2ce' }}>{selectedUnit.chariots}</strong> ·
+                      移動力 <strong style={{ color: '#85c1e9' }}>{getUnitMaxMove(selectedUnit)}</strong>
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      所在地形：{TERRAIN_META[battle.map[selectedUnit.row][selectedUnit.col]]?.name}（防+
-                      {TERRAIN_META[battle.map[selectedUnit.row][selectedUnit.col]]?.defBonus}%）
-                    </div>
+                    {(() => {
+                      const uTerr = TERRAIN_META[battle.map[selectedUnit.row][selectedUnit.col]] ?? TERRAIN_META[1];
+                      const uFormId = selectedUnit.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
+                      const uFormName = GAME_DATA.formations[uFormId]?.name ?? '魚鱗陣';
+                      const uFormBase = FORMATION_POWER[uFormId] ?? 1;
+                      const uFormLvl = state.generals[selectedUnit.generalId]?.formations[uFormId] ?? 0;
+                      return (
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>
+                          所在地形：{uTerr.name}（地形加權 +{uTerr.defVal} / 移動耗{uTerr.moveCost}） ·
+                          陣法：{uFormName}(基{uFormBase}+熟{uFormLvl})
+                        </div>
+                      );
+                    })()}
                     {selectedUnit.side === playerSide && !selectedUnit.acted && !stratagemMode && (() => {
                       const targets = getAttackableTargets(battle, selectedUnit.uid);
                       if (targets.length === 0) return null;
                       const best = targets[0];
                       const adv = calcCombatAdvantage(state, battle, selectedUnit, best);
+                      const clash = calcClashDamage(state, battle, selectedUnit, best);
                       return (
                         <div style={{ fontSize: 11, color: adv.advantage >= 0 ? '#82e0aa' : '#f2a399', marginTop: 2 }}>
                           對「{best.name}」戰力評比：我 {adv.atkScore} vs 敵 {adv.defScore}（{adv.advantage >= 0 ? `+${adv.advantage} 優勢` : `${adv.advantage} 劣勢`}）
+                          · 預估交戰：損敵 {clash.dmgToDef * 100} 兵 ／ 自損 {clash.dmgToAtk * 100} 兵
                         </div>
                       );
                     })()}

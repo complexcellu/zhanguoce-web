@@ -631,7 +631,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 6px', background: '#17120e', borderRadius: 4 }}>
-                    <span>民心支持趨勢</span>
+                    <span>民心支持趨勢（城守仁/10 + 四部總和/4 − 7）</span>
                     <strong style={{ color: forecast.supportDelta > 0 ? '#82e0aa' : forecast.supportDelta < 0 ? '#f2a399' : '#b3a48b' }}>
                       {forecast.supportTrend}（{forecast.supportDelta >= 0 ? `+${forecast.supportDelta}` : forecast.supportDelta}）
                     </strong>
@@ -674,8 +674,8 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                       );
                     })}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    註：每年 <strong>3 月</strong> 全國商業徵稅（商業×3 金）；<strong>9 月</strong> 全國農業收成（農業×3 糧）。
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                    註：依 1992 原版規則，<strong>大將軍與其餘三部皆依「智＋權勢」分配預算並以「智＋信＋宰相智」計算增減</strong>；每年 <strong>3 月</strong> 商業×3 徵金、<strong>9 月</strong> 農業×3 收糧。
                   </div>
                 </div>
 
@@ -1069,6 +1069,9 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                 <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
                   {cityStat.name} 在野賢才（{freeGens.length} 人）
                 </strong>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  原版規則：使者「智」或「仁」須高於目標方可登庸（王詡須用秘技）
+                </div>
                 {freeGens.length === 0 ? (
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本城目無在野人士。</span>
                 ) : (

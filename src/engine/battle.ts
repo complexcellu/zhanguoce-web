@@ -1,4 +1,4 @@
-import { CITY_STATIC_MAP, COUNTRY_META_MAP, GAME_DATA, STANCE_META, TERRAIN_META } from './data';
+import { CITY_STATIC_MAP, COUNTRY_META_MAP, FORMATION_POWER, GAME_DATA, TERRAIN_META } from './data';
 import { addLog, checkVictory, getCityGenerals, reassignCapitalIfLost } from './init';
 import { calcWeaponRate } from './military';
 import type { BattleState, BattleUnit, GameState, TacticStance } from './types';
@@ -74,7 +74,10 @@ export function createBattleState(
   const claimFree = (prefR: number, prefC: number, minC: number, maxC: number): { r: number; c: number } => {
     const r0 = clamp(prefR, 0, 13);
     const c0 = clamp(prefC, minC, maxC);
-    if (!usedCoords.has(`${r0},${c0}`)) {
+    const isValid = (r: number, c: number) =>
+      !usedCoords.has(`${r},${c}`) && !TERRAIN_META[map[r]?.[c]]?.impassable;
+
+    if (isValid(r0, c0)) {
       usedCoords.add(`${r0},${c0}`);
       return { r: r0, c: c0 };
     }
@@ -83,7 +86,19 @@ export function createBattleState(
         for (let dc = -dist; dc <= dist; dc++) {
           const nr = clamp(r0 + dr, 0, 13);
           const nc = clamp(c0 + dc, minC, maxC);
-          if (!usedCoords.has(`${nr},${nc}`)) {
+          if (isValid(nr, nc)) {
+            usedCoords.add(`${nr},${nc}`);
+            return { r: nr, c: nc };
+          }
+        }
+      }
+    }
+    for (let dist = 1; dist < 15; dist++) {
+      for (let dr = -dist; dr <= dist; dr++) {
+        for (let dc = -dist; dc <= dist; dc++) {
+          const nr = clamp(r0 + dr, 0, 13);
+          const nc = clamp(c0 + dc, 0, 14);
+          if (isValid(nr, nc)) {
             usedCoords.add(`${nr},${nc}`);
             return { r: nr, c: nc };
           }
@@ -111,7 +126,8 @@ export function createBattleState(
       chariots: g.chariots,
       training: g.training,
       weaponRate: g.weaponRate,
-      morale: clamp(65 + Math.round(g.loyalty / 4), 50, 100),
+      // WS.EXE 0x17c96..0x17d4a: (zhi + yong + power) / 2, max 99
+      morale: clamp(Math.trunc((g.zhi + g.yong + (g.power ?? 50)) / 2), 10, 99),
       stance: 'advance',
       acted: false,
       isCityGarrison: false,
@@ -159,7 +175,8 @@ export function createBattleState(
         chariots: g.chariots,
         training: g.training,
         weaponRate: g.weaponRate,
-        morale: clamp(70 + Math.round(g.loyalty / 4), 55, 100),
+        // WS.EXE 0x17c96..0x17d4a: (zhi + yong + power) / 2, max 99
+        morale: clamp(Math.trunc((g.zhi + g.yong + (g.power ?? 50)) / 2), 10, 99),
         stance: 'hold',
         acted: false,
         isCityGarrison: false,
@@ -198,11 +215,10 @@ export function createBattleState(
   };
 }
 
+/** Exact WS.EXE 0x17b32 & 0x18feb: morale >= 7 and movePoints = max(1, trunc(training / 20)) */
 export function getUnitMaxMove(unit: BattleUnit): number {
-  let base = 4;
-  if (unit.stance === 'advance' || unit.stance === 'retreat') base += 1;
-  if (unit.chariots >= 40) base += 1;
-  return base;
+  if (unit.morale < 7) return 0;
+  return Math.max(1, Math.trunc(unit.training / 20));
 }
 
 export function getReachableTiles(battle: BattleState, unitUid: string): Array<{ row: number; col: number }> {
@@ -210,6 +226,8 @@ export function getReachableTiles(battle: BattleState, unitUid: string): Array<{
   if (!unit || unit.troops <= 0 || unit.acted) return [];
 
   const maxPts = getUnitMaxMove(unit);
+  if (maxPts <= 0) return [];
+
   const occupied = new Set(
     battle.units.filter((u) => u.troops > 0 && u.uid !== unitUid).map((u) => `${u.row},${u.col}`)
   );
@@ -218,8 +236,11 @@ export function getReachableTiles(battle: BattleState, unitUid: string): Array<{
   );
 
   const bestCost: Record<string, number> = { [`${unit.row},${unit.col}`]: 0 };
-  const queue: Array<{ r: number; c: number; cost: number }> = [{ r: unit.row, c: unit.col, cost: 0 }];
+  const queue: Array<{ r: number; c: number; cost: number; steps: number }> = [
+    { r: unit.row, c: unit.col, cost: 0, steps: 0 },
+  ];
   const reachable: Array<{ row: number; col: number }> = [];
+  const seenReachable = new Set<string>();
 
   while (queue.length > 0) {
     queue.sort((a, b) => a.cost - b.cost);
@@ -234,18 +255,25 @@ export function getReachableTiles(battle: BattleState, unitUid: string): Array<{
       const nr = cur.r + dr;
       const nc = cur.c + dc;
       if (nr < 0 || nr >= 14 || nc < 0 || nc >= 15) continue;
-      if (enemySet.has(`${nr},${nc}`)) continue;
-      const terrain = battle.map[nr][nc];
-      const stepCost = TERRAIN_META[terrain]?.moveCost ?? 1;
-      const nextCost = cur.cost + stepCost;
-      if (nextCost > maxPts) continue;
       const key = `${nr},${nc}`;
-      if (bestCost[key] === undefined || nextCost < bestCost[key]) {
+      if (enemySet.has(key)) continue;
+      const terrain = battle.map[nr][nc];
+      const tMeta = TERRAIN_META[terrain];
+      if (!tMeta || tMeta.impassable || tMeta.moveCost >= 255) continue;
+
+      const stepCost = tMeta.moveCost;
+      const nextCost = cur.cost + stepCost;
+      // WS.EXE 0x1924c: always allow at least 1 step onto passable tile even if stepCost > maxPts
+      const firstStepAllowed = cur.steps === 0 && nextCost > maxPts;
+      if (nextCost > maxPts && !firstStepAllowed) continue;
+
+      if (!occupied.has(key) && !seenReachable.has(key)) {
+        seenReachable.add(key);
+        reachable.push({ row: nr, col: nc });
+      }
+      if (nextCost <= maxPts && (bestCost[key] === undefined || nextCost < bestCost[key])) {
         bestCost[key] = nextCost;
-        queue.push({ r: nr, c: nc, cost: nextCost });
-        if (!occupied.has(key)) {
-          reachable.push({ row: nr, col: nc });
-        }
+        queue.push({ r: nr, c: nc, cost: nextCost, steps: cur.steps + 1 });
       }
     }
   }
@@ -267,8 +295,8 @@ export function getAttackableTargets(battle: BattleState, unitUid: string): Batt
 
 function evaluateBattleEnd(battle: BattleState): BattleState {
   if (battle.result !== 'ongoing') return battle;
-  const atkAlive = battle.units.filter((u) => u.side === 'atk' && u.troops > 0 && u.morale > 10);
-  const defAlive = battle.units.filter((u) => u.side === 'def' && u.troops > 0 && u.morale > 10);
+  const atkAlive = battle.units.filter((u) => u.side === 'atk' && u.troops > 0 && u.morale >= 7);
+  const defAlive = battle.units.filter((u) => u.side === 'def' && u.troops > 0 && u.morale >= 7);
   const cityTile = findCityTile(battle.map);
   const atkOnCity = atkAlive.some((u) => u.row === cityTile.row && u.col === cityTile.col);
   const defOnCity = defAlive.some((u) => u.row === cityTile.row && u.col === cityTile.col);
@@ -328,8 +356,8 @@ export function setUnitStance(battle: BattleState, unitUid: string, stance: Tact
 }
 
 /**
- * 1992 WS.EXE (0x18b05..0x18d55) 五項戰場戰力優勢比較公式
- * 兵力/20 + (訓練+武裝)/12 + 武將能力 + 地形加成 + 陣法最高熟練度（集火主帥×2）
+ * Exact 1992 WS.EXE (0x18b05..0x18d55) 五項戰場戰力優勢比較公式
+ * troops/20 + morale/12 + chariots/20 + terrainDefVal + maxFormationSkill（守軍於城池格時攻方評比×2）
  */
 export function calcCombatAdvantage(
   state: GameState,
@@ -339,37 +367,96 @@ export function calcCombatAdvantage(
 ): { atkScore: number; defScore: number; advantage: number } {
   const atkGen = state.generals[atk.generalId];
   const defGen = state.generals[def.generalId];
-  const atkForm = atk.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
-  const defForm = def.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
-
-  const atkMaxForm = atkGen ? Math.max(atkGen.formations[atkForm] ?? 0, ...atkGen.formations) : 1;
-  const defMaxForm = defGen ? Math.max(defGen.formations[defForm] ?? 0, ...defGen.formations) : 1;
 
   const atkTerrain = battle.map[atk.row]?.[atk.col] ?? 1;
   const defTerrain = battle.map[def.row]?.[def.col] ?? 1;
-  const atkTerrVal = Math.round((TERRAIN_META[atkTerrain]?.defBonus ?? 0) / 10);
-  const defTerrVal = Math.round((TERRAIN_META[defTerrain]?.defBonus ?? 0) / 10);
-  const wallVal = defTerrain === 6 ? Math.round(battle.wallHp / 18) : 0;
+  const atkTerrainVal = TERRAIN_META[atkTerrain]?.defVal ?? 2;
+  const defTerrainVal = TERRAIN_META[defTerrain]?.defVal ?? 2;
+  const atkMaxForm = atkGen ? Math.max(...atkGen.formations) : 0;
+  const defMaxForm = defGen ? Math.max(...defGen.formations) : 0;
 
   let atkScore =
-    Math.floor(atk.troops / 20) +
-    Math.floor((atk.training + atk.weaponRate) / 12) +
-    Math.floor(((atkGen?.yong ?? 60) + (atkGen?.yan ?? 60)) / 22) +
-    atkTerrVal +
+    Math.trunc(atk.troops / 20) +
+    Math.trunc(atk.morale / 12) +
+    Math.trunc(atk.chariots / 20) +
+    atkTerrainVal +
     atkMaxForm;
 
   const defScore =
-    Math.floor(def.troops / 20) +
-    Math.floor((def.training + def.weaponRate) / 12) +
-    Math.floor(((defGen?.yong ?? 55) + (defGen?.zhi ?? 55)) / 22) +
-    defTerrVal +
-    wallVal +
+    Math.trunc(def.troops / 20) +
+    Math.trunc(def.morale / 12) +
+    Math.trunc(def.chariots / 20) +
+    defTerrainVal +
     defMaxForm;
 
-  if (def.roleIndex === 2) {
-    atkScore = Math.round(atkScore * 1.25);
+  if (defTerrain === 6) {
+    atkScore *= 2;
   }
   return { atkScore, defScore, advantage: atkScore - defScore };
+}
+
+/**
+ * Exact 1992 WS.EXE (0x1e2d6..0x1e6cf) 接戰傷害與折損公式
+ * raw = troops/30 + weaponRate/30 + morale/20 + terrainDefVal + formTerm; dmg = clamp(raw - enemyYong/10, 1, 70)
+ */
+export function calcClashDamage(
+  state: GameState,
+  battle: BattleState,
+  atk: BattleUnit,
+  def: BattleUnit
+): {
+  dmgToDef: number;
+  dmgToAtk: number;
+  dmgToAtkRaw: number;
+  atkChariotLoss: number;
+  defChariotLoss: number;
+  wallDmg: number;
+} {
+  const atkGen = state.generals[atk.generalId];
+  const defGen = state.generals[def.generalId];
+  const atkForm = atk.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
+  const defForm = def.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
+
+  const atkTerrain = battle.map[atk.row]?.[atk.col] ?? 1;
+  const defTerrain = battle.map[def.row]?.[def.col] ?? 1;
+  const atkTerrainVal = TERRAIN_META[atkTerrain]?.defVal ?? 2;
+  const defTerrainVal = TERRAIN_META[defTerrain]?.defVal ?? 2;
+
+  const atkFormTerm =
+    (FORMATION_POWER[atkForm] ?? 1) + (atkGen?.formations[atkForm] ?? 0) - (atk.roleIndex !== 0 ? 5 : 0);
+  const defFormTerm =
+    (FORMATION_POWER[defForm] ?? 1) + (defGen?.formations[defForm] ?? 0) - (def.roleIndex !== 0 ? 5 : 0);
+
+  const rawAtk =
+    Math.trunc(atk.troops / 30) +
+    Math.trunc(atk.weaponRate / 30) +
+    Math.trunc(atk.morale / 20) +
+    atkTerrainVal +
+    atkFormTerm;
+
+  const rawDef = def.isCityGarrison
+    ? Math.trunc(battle.wallHp / 20)
+    : Math.trunc(def.troops / 30) +
+      Math.trunc(def.weaponRate / 30) +
+      Math.trunc(def.morale / 20) +
+      defTerrainVal +
+      defFormTerm;
+
+  const atkDefRed = Math.trunc((atkGen?.yong ?? 50) / 10);
+  const defDefRed = def.isCityGarrison ? 0 : Math.trunc((defGen?.yong ?? 50) / 10);
+
+  const dmgToDefRaw = clamp(rawAtk - defDefRed, 1, 70);
+  const dmgToAtkRaw = clamp(rawDef - atkDefRed, 1, 70);
+
+  const dmgToDef = Math.min(def.troops, dmgToDefRaw);
+  const dist = Math.abs(atk.row - def.row) + Math.abs(atk.col - def.col);
+  const dmgToAtk = dist === 1 ? Math.min(atk.troops, dmgToAtkRaw) : 0;
+
+  const defChariotLoss = Math.trunc(atk.weaponRate / 30);
+  const atkChariotLoss = dist === 1 ? Math.trunc(def.weaponRate / 30) : 0;
+  const wallDmg = defTerrain === 6 ? Math.min(battle.wallHp, Math.max(1, Math.trunc(dmgToDef / 5))) : 0;
+
+  return { dmgToDef, dmgToAtk, dmgToAtkRaw, atkChariotLoss, defChariotLoss, wallDmg };
 }
 
 export function attackBattleUnit(
@@ -382,72 +469,50 @@ export function attackBattleUnit(
   const def = battle.units.find((u) => u.uid === targetUid);
   if (!atk || !def || atk.acted || atk.side !== battle.activeSide || def.troops <= 0) return battle;
 
-  const atkGen = state.generals[atk.generalId];
-  const defGen = state.generals[def.generalId];
-  const atkForm = atk.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
-  const defForm = def.side === 'atk' ? battle.attackerFormationId : battle.defenderFormationId;
-  const atkFormLvl = atkGen?.formations[atkForm] ?? 1;
-  const defFormLvl = defGen?.formations[defForm] ?? 1;
-
-  const terrain = battle.map[def.row][def.col];
-  const terrBonus = TERRAIN_META[terrain]?.defBonus ?? 0;
-  const wallBonus = terrain === 6 ? Math.round(battle.wallHp * 0.28) : 0;
-  const { advantage } = calcCombatAdvantage(state, battle, atk, def);
-  const advMul = clamp(1 + advantage * 0.025, 0.55, 1.75);
-
-  const atkBase =
-    (atk.troops / 20 + 2.5) *
-    (0.75 + (atk.training + atk.weaponRate) / 240) *
-    (0.75 + ((atkGen?.yong ?? 60) * 0.6 + (atkGen?.yan ?? 60) * 0.4) / 220) *
-    (1 + atkFormLvl * 0.07) *
-    STANCE_META[atk.stance].atkMod *
-    advMul;
-
-  const defBase =
-    (0.8 + (def.training + def.weaponRate) / 260) *
-    (0.8 + ((defGen?.yong ?? 55) * 0.5 + (defGen?.zhi ?? 55) * 0.5) / 240) *
-    (1 + defFormLvl * 0.06) *
-    (1 + (terrBonus + wallBonus) / 110) *
-    STANCE_META[def.stance].defMod;
-
-  const dmgToDef = clamp(Math.round((atkBase * 3.8) / defBase + Math.random() * 4), 2, def.troops);
-  const dist = Math.abs(atk.row - def.row) + Math.abs(atk.col - def.col);
-  // Counterattack only if adjacent and defender survives
+  const { dmgToDef, dmgToAtk, dmgToAtkRaw, atkChariotLoss, defChariotLoss, wallDmg } = calcClashDamage(
+    state,
+    battle,
+    atk,
+    def
+  );
   const remainingDef = def.troops - dmgToDef;
-  const dmgToAtk =
-    dist === 1 && remainingDef > 0
-      ? clamp(Math.round(((remainingDef / 24 + 1.5) * defBase) / (atkBase * 0.45 + 1.2)), 1, Math.max(1, atk.troops - 1))
-      : 0;
+  const atkWonClash = dmgToDef > dmgToAtkRaw;
 
-  const wallDmg = terrain === 6 ? Math.min(battle.wallHp, Math.max(2, Math.round(dmgToDef * 0.8))) : 0;
-  const defMoraleLoss = clamp(Math.round(dmgToDef * 0.65), 3, 25);
+  const nextAtkMorale = atkWonClash
+    ? clamp(atk.morale + 2, 0, 99)
+    : clamp(atk.morale - Math.max(2, Math.trunc(dmgToAtk / 2)), 0, 99);
+  const nextDefMorale = atkWonClash
+    ? clamp(def.morale - Math.max(3, Math.trunc(dmgToDef / 2)), 0, 99)
+    : clamp(def.morale + 1, 0, 99);
 
   const units = battle.units.map((u) => {
     if (u.uid === atk.uid) {
-      const nt = Math.max(0, u.troops - dmgToAtk);
+      const nt = nextAtkMorale < 7 ? 0 : Math.max(0, u.troops - dmgToAtk);
+      const nc = Math.max(0, u.chariots - atkChariotLoss);
       return {
         ...u,
         troops: nt,
-        chariots: Math.min(u.chariots, nt + 5),
-        weaponRate: calcWeaponRate(nt, Math.min(u.chariots, nt + 5)),
+        chariots: nc,
+        weaponRate: calcWeaponRate(nt, nc),
+        morale: nextAtkMorale,
         acted: true,
       };
     }
     if (u.uid === def.uid) {
-      const nt = Math.max(0, u.troops - dmgToDef);
-      const nm = Math.max(0, u.morale - defMoraleLoss);
+      const nt = nextDefMorale < 7 ? 0 : Math.max(0, u.troops - dmgToDef);
+      const nc = Math.max(0, u.chariots - defChariotLoss);
       return {
         ...u,
-        troops: nm <= 10 ? 0 : nt,
-        chariots: Math.min(u.chariots, nt + 5),
-        weaponRate: calcWeaponRate(nt, Math.min(u.chariots, nt + 5)),
-        morale: nm,
+        troops: nt,
+        chariots: nc,
+        weaponRate: calcWeaponRate(nt, nc),
+        morale: nextDefMorale,
       };
     }
     return u;
   });
 
-  const extra = remainingDef <= 0 || def.morale - defMoraleLoss <= 10 ? `【${def.name}軍潰散！】` : '';
+  const extra = remainingDef <= 0 || nextDefMorale < 7 ? `【${def.name}軍潰散！】` : '';
   const msg = `${atk.name} 攻擊 ${def.name}，擊潰 ${dmgToDef * 100} 兵${dmgToAtk > 0 ? `（自損 ${dmgToAtk * 100}）` : ''}。${extra}`;
 
   return evaluateBattleEnd({
@@ -458,6 +523,7 @@ export function attackBattleUnit(
   });
 }
 
+/** Exact 1992 WS.EXE (0x1cbf0..0x1cf57) 戰場計策公式 */
 export function castStratagem(
   state: GameState,
   battle: BattleState,
@@ -471,24 +537,54 @@ export function castStratagem(
 
   const cGen = state.generals[caster.generalId];
   const tGen = state.generals[target.generalId];
-  const cInt = cGen?.zhi ?? 55;
-  const tInt = tGen?.zhi ?? 50;
-  const chance = clamp(45 + (cInt - tInt) * 1.1 + ((cGen?.xin ?? 60) - 50) * 0.3, 18, 92);
-  const success = Math.random() * 100 < chance;
+  const rand3 = () => Math.floor(Math.random() * 3);
 
-  let units = battle.units.map((u) => (u.uid === casterUid ? { ...u, acted: true } : u));
-  let msg = `計策失敗!! ${caster.name} 對 ${target.name} 施展「${kind}」被識破。`;
+  let success = false;
+  if (kind === '威嚇') {
+    const cYong = cGen?.yong ?? 55;
+    const tYong = tGen?.yong ?? 50;
+    success =
+      (cYong - tYong) * rand3() > 20 &&
+      (caster.troops - target.troops) * rand3() > 20 &&
+      (caster.morale - target.morale) * rand3() > 20;
+  } else {
+    const cZhi = cGen?.zhi ?? 55;
+    const tZhi = tGen?.zhi ?? 50;
+    success = (cZhi - tZhi) * rand3() > 20;
+  }
+
+  let units = battle.units;
+  let msg = '';
 
   if (success) {
-    const moraleDrop = kind === '威嚇' ? 24 : kind === '離間' ? 20 : 16;
-    const troopDrop = kind === '離間' ? Math.min(target.troops - 1, Math.max(1, Math.round(target.troops * 0.12))) : 0;
-    units = units.map((u) => {
-      if (u.uid !== targetUid) return u;
-      const nm = Math.max(0, u.morale - moraleDrop);
-      const nt = nm <= 10 ? 0 : Math.max(0, u.troops - troopDrop);
-      return { ...u, morale: nm, troops: nt };
-    });
-    msg = `計策成功!! ${caster.name} 施展「${kind}」，${target.name} 士氣大降 ${moraleDrop}${troopDrop > 0 ? `，逃散 ${troopDrop * 100} 兵` : ''}！`;
+    if (kind === '離間') {
+      const nextTroops = Math.max(1, target.troops - Math.trunc(target.troops / 5));
+      const troopDrop = target.troops - nextTroops;
+      units = battle.units.map((u) => {
+        if (u.uid === casterUid) return { ...u, acted: true };
+        if (u.uid === targetUid) {
+          const nc = Math.min(u.chariots, nextTroops);
+          return { ...u, troops: nextTroops, chariots: nc, weaponRate: calcWeaponRate(nextTroops, nc) };
+        }
+        return u;
+      });
+      msg = `計策成功!! ${caster.name} 施展「離間」，${target.name} 逃散 ${troopDrop * 100} 兵！`;
+    } else {
+      const nextMorale = Math.max(10, target.morale - Math.trunc(target.morale / 5));
+      const moraleDrop = target.morale - nextMorale;
+      units = battle.units.map((u) => {
+        if (u.uid === casterUid) return { ...u, acted: true };
+        if (u.uid === targetUid) return { ...u, morale: nextMorale };
+        return u;
+      });
+      msg = `計策成功!! ${caster.name} 施展「${kind}」，${target.name} 士氣大降 ${moraleDrop}！`;
+    }
+  } else {
+    const nextCasterMorale = Math.max(10, caster.morale - Math.trunc(caster.morale / 10));
+    units = battle.units.map((u) =>
+      u.uid === casterUid ? { ...u, morale: nextCasterMorale, acted: true } : u
+    );
+    msg = `計策失敗!! ${caster.name} 對 ${target.name} 施展「${kind}」被識破，士氣反降。`;
   }
 
   return evaluateBattleEnd({
