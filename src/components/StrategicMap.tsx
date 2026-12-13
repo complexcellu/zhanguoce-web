@@ -168,26 +168,24 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
   };
 
   return (
-    <div className="panel map-pane" style={{ background: '#14110e' }}>
-      {/* Floating Map Toolbar */}
+    <div className="panel map-pane strategic-map-pane" style={{ background: '#14110e' }}>
+      {/* Compact Map Toolbar */}
       <div
         style={{
-          position: 'absolute',
-          top: 6,
-          left: 6,
-          right: 6,
-          zIndex: 4,
           display: 'flex',
           justifyContent: 'space-between',
+          alignItems: 'center',
           gap: 4,
-          pointerEvents: 'none',
+          padding: '4px 6px',
+          background: '#17120e',
+          borderBottom: '1px solid var(--border-bronze)',
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', gap: 4, pointerEvents: 'auto' }}>
+        <div style={{ display: 'flex', gap: 4 }}>
           <button
             className="btn-sm"
-            style={{ background: 'rgba(21,18,15,0.88)' }}
+            style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
             onClick={() => setClassicPalette((v) => !v)}
             title="切換現代古風色 / 1992 原版 EGA 色"
           >
@@ -196,7 +194,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           </button>
           <button
             className="btn-sm"
-            style={{ background: 'rgba(21,18,15,0.88)' }}
+            style={{ minHeight: 28, padding: '2px 8px', background: '#211912' }}
             onClick={() => setShowLabels((v) => !v)}
             title="顯示/隱藏城名與兵力標籤"
           >
@@ -205,24 +203,24 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 4, pointerEvents: 'auto' }}>
+        <div style={{ display: 'flex', gap: 4 }}>
           <button
             className="btn-sm"
-            style={{ background: 'rgba(21,18,15,0.88)' }}
+            style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
             onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
           >
             <ZoomOut size={13} />
           </button>
           <button
             className="btn-sm"
-            style={{ background: 'rgba(21,18,15,0.88)' }}
+            style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
             onClick={() => setZoom(1)}
           >
             {Math.round(zoom * 100)}%
           </button>
           <button
             className="btn-sm"
-            style={{ background: 'rgba(21,18,15,0.88)' }}
+            style={{ minHeight: 28, padding: '2px 7px', background: '#211912' }}
             onClick={() => setZoom((z) => Math.min(2.25, Number((z + 0.25).toFixed(2))))}
           >
             <ZoomIn size={13} />
@@ -233,22 +231,15 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       {/* Scrollable/Zoomable 1992 Flood-Filled Map */}
       <div
         style={{
-          flex: 1,
           overflow: 'auto',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          paddingTop: 30,
-          background: '#0e1416',
+          background: '#100d0a',
         }}
       >
         <div
           style={{
             position: 'relative',
             width: `${zoom * 100}%`,
-            maxWidth: zoom === 1 ? 760 : undefined,
             aspectRatio: `${MAP_W} / ${MAP_H}`,
-            flexShrink: 0,
           }}
         >
           <canvas

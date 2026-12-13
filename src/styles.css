@@ -155,12 +155,30 @@ button:disabled {
   overflow: hidden;
 }
 
+.main-workspace.workspace-strategic {
+  grid-template-columns: minmax(0, 1fr) 440px;
+  align-items: start;
+}
+
+.main-workspace.workspace-strategic > .side-pane {
+  height: 100%;
+}
+
+.strategic-map-pane {
+  max-height: 100%;
+}
+
 @media (max-width: 900px) {
   .main-workspace {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(230px, 42dvh) 1fr;
     padding: 6px;
     gap: 6px;
+  }
+
+  .main-workspace.workspace-strategic {
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
   }
 }
 

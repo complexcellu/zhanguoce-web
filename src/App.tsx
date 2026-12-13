@@ -212,7 +212,7 @@ export const App: React.FC = () => {
         onToggleBgm={toggleBgmSetting}
       />
 
-      <main className="main-workspace">
+      <main className="main-workspace workspace-strategic">
         <StrategicMap
           state={gameState}
           selectedCityId={selectedCityId}
