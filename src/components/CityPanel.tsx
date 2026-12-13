@@ -1296,7 +1296,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     >
                       {sortedRecruiters.map((g) => (
                         <option key={g.id} value={g.id}>
-                          {g.name}（{CITY_STATIC_MAP[g.cityId]?.name ?? ''} · 智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
+                          {g.name}（{CITY_STATIC_MAP[g.cityId]?.name ?? ''} 金{state.cities[g.cityId]?.gold ?? 0} · 智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
                         </option>
                       ))}
                     </select>

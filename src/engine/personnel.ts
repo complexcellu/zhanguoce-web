@@ -142,11 +142,21 @@ export function recruitFreeGeneral(
   if (target.id === 92) {
     return { state, message: '王詡（鬼谷子）隱居不出，僅能透過〈鬼谷子朝政〉秘技延攬。', success: false };
   }
-  if (city.gold < 20) return { state, message: '禮聘需城池黃金 20。', success: false };
+  const recruiterCity = state.cities[recruiter.cityId];
+  if (!recruiterCity || recruiterCity.gold < 20) {
+    return {
+      state,
+      message: `禮聘需使者所在城池（${CITY_STATIC_MAP[recruiter.cityId]?.name ?? ''}）黃金 20。`,
+      success: false,
+    };
+  }
 
   // Exact 1992 WS.EXE (0x287db..0x28825): recruiter.ren > target.ren || recruiter.zhi > target.zhi
   const success = recruiter.ren > target.ren || recruiter.zhi > target.zhi;
-  const cities = { ...state.cities, [cityId]: { ...city, gold: city.gold - 20 } };
+  const cities = {
+    ...state.cities,
+    [recruiter.cityId]: { ...recruiterCity, gold: recruiterCity.gold - 20 },
+  };
   const actedRecruiter = { ...recruiter, acted: true };
 
   if (success) {
