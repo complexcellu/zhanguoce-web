@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
-import { Download, FolderOpen, Play, RotateCcw, Smartphone, Upload } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, FolderOpen, Music, Play, RotateCcw, Smartphone, Upload, VolumeX } from 'lucide-react';
 import { COUNTRY_META_MAP, GAME_DATA, GENERAL_BASE_MAP } from '../engine/data';
+import { getCurrentBgmMeta, setBgmEnabled, startBgm, subscribeBgm } from '../engine/sound';
 import { importSaveJson, listSaveSlots, loadAutosave, loadFromSlot } from '../engine/storage';
 import type { GameState } from '../engine/types';
 import { Portrait } from './Portrait';
@@ -18,6 +19,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStartNew, onLoadGame
   const [showPwaGuide, setShowPwaGuide] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const { canPrompt, isInstalled, triggerInstall } = usePWAInstall();
+  const [bgmMeta, setBgmMeta] = useState(() => getCurrentBgmMeta());
+
+  useEffect(() => subscribeBgm(() => setBgmMeta(getCurrentBgmMeta())), []);
 
   const autosave = loadAutosave();
   const slots = listSaveSlots();
@@ -97,6 +101,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStartNew, onLoadGame
             )}
             <button onClick={() => setShowLoad((v) => !v)}>
               <FolderOpen size={16} /> {showLoad ? '隱藏存檔槽' : '讀取進度 / 匯入'}
+            </button>
+            <button
+              onClick={() => {
+                const next = !bgmMeta.enabled;
+                setBgmEnabled(next);
+                if (next) startBgm(13);
+              }}
+              title={bgmMeta.trackName}
+            >
+              {bgmMeta.enabled ? <Music size={16} color="#f2c94c" /> : <VolumeX size={16} />}
+              {bgmMeta.enabled ? '原版配樂：開' : '原版配樂：關'}
             </button>
             {!isInstalled && (
               <button onClick={handleInstallClick}>

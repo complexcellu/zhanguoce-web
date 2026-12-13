@@ -112,6 +112,9 @@ export function recruitFreeGeneral(
   if (!recruiter || recruiter.cityId !== cityId || recruiter.status > 2) {
     return { state, message: '請指派同城武將前往禮聘。', success: false };
   }
+  if (recruiter.acted) {
+    return { state, message: `${recruiter.name} 本月已行動完畢。`, success: false };
+  }
   if (getCityGenerals(state, cityId).length >= 20) {
     return { state, message: '該城已容納不下!!（上限 20 將）', success: false };
   }
@@ -123,6 +126,7 @@ export function recruitFreeGeneral(
   // Exact 1992 WS.EXE (0x287db..0x28825): recruiter.ren > target.ren || recruiter.zhi > target.zhi
   const success = recruiter.ren > target.ren || recruiter.zhi > target.zhi;
   const cities = { ...state.cities, [cityId]: { ...city, gold: city.gold - 20 } };
+  const actedRecruiter = { ...recruiter, acted: true };
 
   if (success) {
     const newLoyalty = Math.max(10, Math.min(99, 100 - target.loyalty));
@@ -131,19 +135,29 @@ export function recruitFreeGeneral(
       cities,
       generals: {
         ...state.generals,
+        [recruiterId]: actedRecruiter,
         [targetGenId]: {
           ...target,
           status: 2,
           loyalty: newLoyalty,
           troops: Math.max(target.troops, 0),
+          acted: true,
         },
       },
     };
-    const msg = `${target.name} 在 ${CITY_STATIC_MAP[cityId].name} 投奔我國!!（初始忠誠 ${newLoyalty}）`;
+    const msg = `${recruiter.name} 誠摯禮聘成功，${target.name} 在 ${CITY_STATIC_MAP[cityId].name} 投奔我國!!（初始忠誠 ${newLoyalty}）`;
     return { state: addLog(next, 'info', msg), message: msg, success: true };
   }
+  const nextFail: GameState = {
+    ...state,
+    cities,
+    generals: {
+      ...state.generals,
+      [recruiterId]: actedRecruiter,
+    },
+  };
   const msg = `${recruiter.name} 智仁未勝過 ${target.name}（智${target.zhi}/仁${target.ren}），禮聘未果。`;
-  return { state: addLog({ ...state, cities }, 'info', msg), message: msg, success: false };
+  return { state: addLog(nextFail, 'info', msg), message: msg, success: false };
 }
 
 export function handlePrisoner(

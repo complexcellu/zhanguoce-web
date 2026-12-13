@@ -510,6 +510,183 @@ def extract_game_data(ws_dir: Path, pal: list[tuple[int, int, int]], public_dir:
     print(f"Generated {out_json} ({out_json.stat().st_size:,} bytes)")
 
 
+TRACK_TITLES = [
+    "咸陽古風 (WSM01)",
+    "楚辭雅韻 (WSM02)",
+    "齊風泱泱 (WSM03)",
+    "薊北秋風 (WSM04)",
+    "趙歌慷慨 (WSM05)",
+    "大梁商聲 (WSM06)",
+    "新鄭絲竹 (WSM07)",
+    "曲阜禮樂 (WSM08)",
+    "商丘懷古 (WSM09)",
+    "縱橫捭闔 (WSM10)",
+    "諸侯會盟 (WSM11)",
+    "沙場點兵 (WSM12)",
+    "邊塞寒角 (WSM13)",
+    "戰國策主題曲 (WSM14)",
+    "霸業凱旋 (WSM15)",
+    "烽火激戰 (WSM16)",
+]
+
+
+def decode_kcu_4plane(
+    path: Path, pal: list[tuple[int, int, int]], transparent_black: bool = False
+) -> list[Image.Image]:
+    d = path.read_bytes()
+    first_off = struct.unpack_from("<I", d, 6)[0]
+    n = (first_off - 6) // 4
+    off = first_off
+    imgs: list[Image.Image] = []
+    for _ in range(n):
+        if off + 4 > len(d):
+            break
+        bw, h = struct.unpack_from("<HH", d, off)
+        off += 4
+        chunk_len = bw * h * 4
+        chunk = d[off : off + chunk_len]
+        off += chunk_len
+        if len(chunk) < chunk_len:
+            break
+        imgs.append(decode_4plane(chunk, bw, h, pal, transparent_black=transparent_black))
+    return imgs
+
+
+def build_music_json(ws_dir: Path, public_dir: Path) -> None:
+    tracks = []
+    for idx in range(1, 17):
+        p = ws_dir / f"WSM{idx:02d}.CMF"
+        d = p.read_bytes()
+        assert d[:4] == b"CTMF", f"Invalid CMF header in {p}"
+        _ver, inst_off, mus_off, tpb, tempo = struct.unpack_from("<HHHHH", d, 4)
+        n_inst = struct.unpack_from("<H", d, 0x24)[0]
+        instruments = []
+        for i in range(n_inst):
+            base = inst_off + i * 16
+            instruments.append(list(d[base : base + 11]))
+
+        events = []
+        pos = mus_off
+        status = 0
+        dt_accum = 0
+        while pos < len(d):
+            vlq = 0
+            while pos < len(d):
+                b = d[pos]
+                pos += 1
+                vlq = (vlq << 7) | (b & 0x7F)
+                if not (b & 0x80):
+                    break
+            dt_accum += vlq
+            if pos >= len(d):
+                break
+            b = d[pos]
+            if b & 0x80:
+                status = b
+                pos += 1
+            cmd = status & 0xF0
+            ch = status & 0x0F
+            if cmd == 0x90:
+                note, vel = d[pos], d[pos + 1]
+                pos += 2
+                if vel > 0:
+                    events.append([dt_accum, 1, ch, note, vel])
+                else:
+                    events.append([dt_accum, 0, ch, note, 0])
+                dt_accum = 0
+            elif cmd == 0x80:
+                note, _vel = d[pos], d[pos + 1]
+                pos += 2
+                events.append([dt_accum, 0, ch, note, 0])
+                dt_accum = 0
+            elif cmd == 0xC0:
+                prog = d[pos]
+                pos += 1
+                events.append([dt_accum, 2, ch, prog, 0])
+                dt_accum = 0
+            elif cmd in (0xA0, 0xB0, 0xE0):
+                pos += 2
+            elif cmd == 0xD0:
+                pos += 1
+            elif status == 0xFF:
+                mt = d[pos]
+                pos += 1
+                ml = d[pos]
+                pos += 1
+                pos += ml
+                if mt == 0x2F:
+                    break
+            else:
+                break
+
+        tracks.append({
+            "id": idx,
+            "name": TRACK_TITLES[idx - 1],
+            "tpb": tpb,
+            "tempo": tempo,
+            "instruments": instruments,
+            "events": events,
+        })
+
+    out_path = public_dir / "assets" / "music.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps({"tracks": tracks}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"Generated {out_path} ({out_path.stat().st_size:,} bytes, {len(tracks)} tracks)")
+
+
+def build_retro_graphics(ws_dir: Path, pal: list[tuple[int, int, int]], public_dir: Path) -> None:
+    assets_dir = public_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. WS2.KCU: battle terrain tiles (32x21), country flags (32x21), clash banners (72x16)
+    ws2_opaque = decode_kcu_4plane(ws_dir / "WS2.KCU", pal, transparent_black=False)
+    ws2_alpha = decode_kcu_4plane(ws_dir / "WS2.KCU", pal, transparent_black=True)
+
+    tile_indices = [97, 98, 99, 104, 101, 102, 103, 105, 100, 106]
+    tiles_sheet = Image.new("RGB", (32 * len(tile_indices), 21), (20, 18, 16))
+    for i, tidx in enumerate(tile_indices):
+        tiles_sheet.paste(ws2_opaque[tidx], (i * 32, 0))
+    tiles_sheet.save(assets_dir / "battle_tiles.png", optimize=True)
+
+    flags_sheet = Image.new("RGBA", (32 * 9, 21), (0, 0, 0, 0))
+    for i, fidx in enumerate(range(116, 125)):
+        im = ws2_alpha[fidx]
+        bbox = im.getbbox()
+        if bbox:
+            cropped = im.crop(bbox)
+            ox = i * 32 + (32 - cropped.width) // 2
+            oy = (21 - cropped.height) // 2
+            flags_sheet.paste(cropped, (ox, oy), cropped)
+        else:
+            flags_sheet.paste(im, (i * 32, 0), im)
+    flags_sheet.save(assets_dir / "battle_flags.png", optimize=True)
+
+    banners_sheet = Image.new("RGB", (72 * 2, 16), (0, 0, 0))
+    banners_sheet.paste(ws2_opaque[129], (0, 0))
+    banners_sheet.paste(ws2_opaque[130], (72, 0))
+    banners_sheet.save(assets_dir / "clash_banners.png", optimize=True)
+
+    # 2. WS3.KCU: 23 event/action illustrations (160x85 each -> 4x6 grid = 640x510)
+    ws3_imgs = decode_kcu_4plane(ws_dir / "WS3.KCU", pal, transparent_black=False)
+    events_sheet = Image.new("RGB", (160 * 4, 85 * 6), (21, 18, 15))
+    for idx, im in enumerate(ws3_imgs):
+        r, c = divmod(idx, 4)
+        events_sheet.paste(im, (c * 160, r * 85))
+    events_sheet.save(assets_dir / "events_sheet.png", optimize=True)
+
+    # 3. WS6.KCU: defeat screen (#1, 408x200)
+    ws6_imgs = decode_kcu_4plane(ws_dir / "WS6.KCU", pal, transparent_black=False)
+    ws6_imgs[1].save(assets_dir / "defeat.png", optimize=True)
+
+    # 4. WS7.KCU: 9 country endings (#0..#8) + battle clash scene (#9) (408x200 each)
+    ws7_imgs = decode_kcu_4plane(ws_dir / "WS7.KCU", pal, transparent_black=False)
+    for cid in range(1, 10):
+        ws7_imgs[cid - 1].save(assets_dir / f"ending_{cid}.png", optimize=True)
+    ws7_imgs[9].save(assets_dir / "battle_clash.png", optimize=True)
+
+    print("Generated battle_tiles.png, battle_flags.png, clash_banners.png, events_sheet.png, defeat.png, battle_clash.png, ending_1..9.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--src", default=os.environ.get("WS_SRC_DIR", DEFAULT_SRC))
@@ -522,6 +699,8 @@ def main() -> None:
 
     build_portraits(ws_dir, pal, root / "public" / "assets" / "portraits.png")
     build_title_and_icons(ws_dir, pal, root / "public")
+    build_music_json(ws_dir, root / "public")
+    build_retro_graphics(ws_dir, pal, root / "public")
     extract_game_data(ws_dir, pal, root / "public", root / "src" / "data" / "gameData.json")
 
 

@@ -89,6 +89,31 @@ const DIPLO_OPTIONS: Array<{ id: DiplomacyAction; label: string; needsThird?: bo
   { id: 'war_alliance', label: '戰爭同盟 (聯軍)', needsThird: true },
 ];
 
+const EventArt: React.FC<{ frame: number; width?: number; height?: number }> = ({
+  frame,
+  width = 92,
+  height = 49,
+}) => {
+  const safe = Math.max(0, Math.min(22, frame));
+  const col = safe % 4;
+  const row = Math.floor(safe / 4);
+  return (
+    <div
+      style={{
+        width,
+        height,
+        borderRadius: 4,
+        border: '1px solid var(--border-gold)',
+        backgroundImage: 'url(./assets/events_sheet.png)',
+        backgroundSize: '400% 600%',
+        backgroundPosition: `${(col / 3) * 100}% ${(row / 5) * 100}%`,
+        imageRendering: 'pixelated',
+        flexShrink: 0,
+      }}
+    />
+  );
+};
+
 export const CityPanel: React.FC<CityPanelProps> = ({
   state,
   selectedCityId,
@@ -160,6 +185,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   // Personnel state
   const [persTargetGen, setPersTargetGen] = useState<number>(myGens[0]?.id ?? 0);
   const [govPickId, setGovPickId] = useState<number>(city.governorId || cityGens[0]?.id || 0);
+  const [recruiterId, setRecruiterId] = useState<number>(cityGens[0]?.id ?? 0);
   const [officialSlot, setOfficialSlot] = useState<0 | 1 | 2 | 3>(0);
 
   // Intel state
@@ -172,9 +198,28 @@ export const CityPanel: React.FC<CityPanelProps> = ({
   const importRef = useRef<HTMLInputElement>(null);
   const { canPrompt, isInstalled, triggerInstall } = usePWAInstall();
 
-  const effectiveMilGen = cityGens.some((g) => g.id === milGenId) ? milGenId : (cityGens[0]?.id ?? 0);
-  const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : (myGens[0]?.id ?? 0);
+  const firstUnactedCityGen = cityGens.find((g) => !g.acted)?.id ?? cityGens[0]?.id ?? 0;
+  const sortedEnvoys = useMemo(
+    () => myGens.slice().sort((a, b) => Number(!!a.acted) - Number(!!b.acted) || b.zhi - a.zhi),
+    [myGens]
+  );
+  const sortedRecruiters = useMemo(
+    () =>
+      cityGens
+        .slice()
+        .sort((a, b) => Number(!!a.acted) - Number(!!b.acted) || Math.max(b.zhi, b.ren) - Math.max(a.zhi, a.ren)),
+    [cityGens]
+  );
+
+  const effectiveMilGen = cityGens.some((g) => g.id === milGenId) ? milGenId : firstUnactedCityGen;
+  const effectiveEnvoy = myGens.some((g) => g.id === diploEnvoy) ? diploEnvoy : (sortedEnvoys[0]?.id ?? 0);
   const effectivePersGen = myGens.some((g) => g.id === persTargetGen) ? persTargetGen : (myGens[0]?.id ?? 0);
+  const effectiveRecruiterId = cityGens.some((g) => g.id === recruiterId)
+    ? recruiterId
+    : (sortedRecruiters[0]?.id ?? 0);
+  const effectiveRecruiter = state.generals[effectiveRecruiterId];
+  const effectiveMilGenObj = state.generals[effectiveMilGen];
+  const effectiveEnvoyObj = state.generals[effectiveEnvoy];
   const effectiveGovPick = cityGens.some((g) => g.id === govPickId)
     ? govPickId
     : (city.governorId && cityGens.some((g) => g.id === city.governorId)
@@ -312,6 +357,28 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
       {/* Body */}
       <div className="scroll-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {state.lastEventVisual && (
+          <div
+            className="card"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: 8,
+              borderColor: 'var(--accent-gold)',
+              background: '#221a12',
+            }}
+          >
+            <EventArt frame={state.lastEventVisual.frame} width={84} height={45} />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <strong style={{ fontSize: 13, color: '#f2c94c' }}>{state.lastEventVisual.title}</strong>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                {state.lastEventVisual.detail}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* City Detail Stats + Stationed Generals (on military/domestic) */}
         {(activeTab === 'military' || activeTab === 'domestic') && (
           <div className="stat-grid">
@@ -325,6 +392,13 @@ export const CityPanel: React.FC<CityPanelProps> = ({
         {/* MILITARY TAB */}
         {activeTab === 'military' && (
           <>
+            <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', background: '#19140f' }}>
+              <EventArt frame={11} width={76} height={40} />
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                <strong style={{ color: '#f2c94c' }}>點將調兵 · 繕甲治城</strong>
+                <div>原版每位武將每月可執行 1 次主要行動（徵兵、造車、移防或出征）</div>
+              </div>
+            </div>
             {!isMine ? (
               <div className="card" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
                 此城為 {ownerMeta.name} 領土。若要出兵攻打，請先點擊相鄰的我國城池發動「軍事出兵」。
@@ -362,7 +436,7 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     >
                       {cityGens.map((g) => (
                         <option key={g.id} value={g.id}>
-                          {g.name}（{g.troops * 100}兵 / {g.chariots}車）
+                          {g.name}（{g.troops * 100}兵 / {g.chariots}車{g.acted ? ' · 已行動' : ''}）
                         </option>
                       ))}
                     </select>
@@ -378,7 +452,8 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button
                       className="btn-sm"
-                      disabled={!effectiveMilGen}
+                      disabled={!effectiveMilGen || !!effectiveMilGenObj?.acted}
+                      title={effectiveMilGenObj?.acted ? '該將領本月已行動完畢' : undefined}
                       onClick={() => {
                         const r = recruitTroops(state, city.id, effectiveMilGen, milAmount);
                         onStateChange(r.state, r.message);
@@ -388,7 +463,8 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     </button>
                     <button
                       className="btn-sm"
-                      disabled={!effectiveMilGen}
+                      disabled={!effectiveMilGen || !!effectiveMilGenObj?.acted}
+                      title={effectiveMilGenObj?.acted ? '該將領本月已行動完畢' : undefined}
                       onClick={() => {
                         const r = buildChariots(state, city.id, effectiveMilGen, milAmount);
                         onStateChange(r.state, r.message);
@@ -474,19 +550,22 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {cityGens.map((g) => {
                         const checked = moveSelGens.includes(g.id);
+                        const acted = !!g.acted;
                         return (
                           <button
                             key={g.id}
                             className="btn-sm"
+                            disabled={acted}
                             onClick={() =>
                               setMoveSelGens((p) => (p.includes(g.id) ? p.filter((x) => x !== g.id) : [...p, g.id]))
                             }
                             style={{
                               borderColor: checked ? 'var(--accent-gold)' : undefined,
                               background: checked ? '#342719' : undefined,
+                              opacity: acted ? 0.5 : 1,
                             }}
                           >
-                            {g.name}({g.troops * 100})
+                            {g.name}({g.troops * 100}){acted ? '·已動' : ''}
                           </button>
                         );
                       })}
@@ -548,6 +627,11 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                       <Portrait generalId={g.id} width={32} />
                       <span>
                         <strong>{g.name}</strong>
+                        {g.acted && (
+                          <span className="badge" style={{ marginLeft: 6, background: '#3a3026', color: '#b3a48b' }}>
+                            已行動
+                          </span>
+                        )}
                         <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
                           智{g.zhi} 勇{g.yong}
                         </span>
@@ -566,6 +650,13 @@ export const CityPanel: React.FC<CityPanelProps> = ({
         {/* DOMESTIC TAB (Authentic 1992 Budget + 施政報告書) */}
         {activeTab === 'domestic' && (
           <>
+            <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', background: '#19140f' }}>
+              <EventArt frame={13} width={76} height={40} />
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                <strong style={{ color: '#f2c94c' }}>休養生息 · 經國富民</strong>
+                <div>依四大官「智＋權勢」分配月度內政預算</div>
+              </div>
+            </div>
             {!isMine ? (
               <div className="card" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
                 非我國領地，僅可檢視城池基本資料。
@@ -742,7 +833,13 @@ export const CityPanel: React.FC<CityPanelProps> = ({
         {/* DIPLOMACY TAB */}
         {activeTab === 'diplomacy' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>列國縱橫外交</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <EventArt frame={12} width={76} height={40} />
+              <div>
+                <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>列國縱橫外交</strong>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>派出在朝未行動將領出使諸侯</div>
+              </div>
+            </div>
             <label style={{ fontSize: 12 }}>
               對象國家
               <select
@@ -803,12 +900,9 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                 value={effectiveEnvoy}
                 onChange={(e) => setDiploEnvoy(Number(e.target.value))}
               >
-                {myGens
-                  .slice()
-                  .sort((a, b) => b.zhi - a.zhi)
-                  .map((g) => (
+                {sortedEnvoys.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name}（智{g.zhi} 信{g.xin}）
+                      {g.name}（智{g.zhi} 信{g.xin}{g.acted ? ' · 已行動' : ''}）
                     </option>
                   ))}
               </select>
@@ -816,12 +910,13 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
             <button
               className="btn-gold"
+              disabled={!effectiveEnvoy || !!effectiveEnvoyObj?.acted}
               onClick={() => {
                 const r = performDiplomacy(state, diploAction, diploTarget, effectiveEnvoy, diploThird);
                 onStateChange(r.state, r.message);
               }}
             >
-              派出使節
+              {effectiveEnvoyObj?.acted ? `${effectiveEnvoyObj.name} 本月已行動` : '派出使節'}
             </button>
           </div>
         )}
@@ -1068,39 +1163,78 @@ export const CityPanel: React.FC<CityPanelProps> = ({
 
             {/* Free generals in city */}
             {isMine && (
-              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
-                  {cityStat.name} 在野賢才（{freeGens.length} 人）
-                </strong>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  原版規則：使者「智」或「仁」須高於目標方可登庸（王詡須用秘技）
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <EventArt frame={9} width={76} height={40} />
+                  <div>
+                    <strong style={{ color: 'var(--accent-gold)', fontSize: 14 }}>
+                      {cityStat.name} 在野賢才（{freeGens.length} 人）
+                    </strong>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      原版規則：使者「智」或「仁」須高於目標方可登庸（王詡須用秘技）
+                    </div>
+                  </div>
                 </div>
+
+                {freeGens.length > 0 && cityGens.length > 0 && (
+                  <label style={{ fontSize: 12 }}>
+                    派遣禮聘使者（同城未行動將領）
+                    <select
+                      className="form-select-input"
+                      value={effectiveRecruiterId}
+                      onChange={(e) => setRecruiterId(Number(e.target.value))}
+                    >
+                      {sortedRecruiters.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}（智{g.zhi} 仁{g.ren}{g.acted ? ' · 已行動' : ''}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 {freeGens.length === 0 ? (
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本城目無在野人士。</span>
                 ) : (
-                  freeGens.map((fg) => (
-                    <div key={fg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <Portrait generalId={fg.id} width={32} />
-                        <span style={{ fontSize: 13 }}>
-                          <strong>{fg.name}</strong>
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
-                            智{fg.zhi} 信{fg.xin} 仁{fg.ren} 勇{fg.yong}
+                  freeGens.map((fg) => {
+                    const isWangXu = fg.id === 92;
+                    const canBeat =
+                      !isWangXu &&
+                      !!effectiveRecruiter &&
+                      (effectiveRecruiter.zhi > fg.zhi || effectiveRecruiter.ren > fg.ren);
+                    return (
+                      <div key={fg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Portrait generalId={fg.id} width={32} />
+                          <span style={{ fontSize: 13 }}>
+                            <strong>{fg.name}</strong>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
+                              智{fg.zhi} 信{fg.xin} 仁{fg.ren} 勇{fg.yong}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                marginLeft: 6,
+                                color: isWangXu ? '#f2c94c' : canBeat ? '#82e0aa' : '#f2a399',
+                              }}
+                            >
+                              {isWangXu ? '須秘技' : canBeat ? '可禮聘 ✓' : '智仁不足'}
+                            </span>
                           </span>
                         </span>
-                      </span>
-                      <button
-                        className="btn-gold btn-sm"
-                        disabled={cityGens.length === 0}
-                        onClick={() => {
-                          const r = recruitFreeGeneral(state, city.id, fg.id, cityGens[0]?.id ?? 0);
-                          onStateChange(r.state, r.message);
-                        }}
-                      >
-                        禮聘 (20金)
-                      </button>
-                    </div>
-                  ))
+                        <button
+                          className="btn-gold btn-sm"
+                          disabled={cityGens.length === 0 || !effectiveRecruiter || !!effectiveRecruiter.acted}
+                          onClick={() => {
+                            const r = recruitFreeGeneral(state, city.id, fg.id, effectiveRecruiterId);
+                            onStateChange(r.state, r.message);
+                          }}
+                        >
+                          {effectiveRecruiter?.acted ? '使者已動' : '禮聘 (20金)'}
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             )}
@@ -1174,6 +1308,28 @@ export const CityPanel: React.FC<CityPanelProps> = ({
                   }
                 >
                   音效：{state.settings.soundEnabled ? '開啟' : '關閉'}
+                </button>
+                <button
+                  className="btn-sm"
+                  onClick={() =>
+                    onStateChange({
+                      ...state,
+                      settings: { ...state.settings, bgmEnabled: state.settings.bgmEnabled === false },
+                    })
+                  }
+                >
+                  配樂（OPL2）：{state.settings.bgmEnabled !== false ? '開啟' : '關閉'}
+                </button>
+                <button
+                  className="btn-sm"
+                  onClick={() =>
+                    onStateChange({
+                      ...state,
+                      settings: { ...state.settings, animEnabled: !state.settings.animEnabled },
+                    })
+                  }
+                >
+                  接戰特寫（5×5）：{state.settings.animEnabled ? '開啟' : '關閉'}
                 </button>
                 <button className="btn-sm" onClick={handleExport}>
                   <Download size={14} /> 匯出 JSON 存檔

@@ -38,11 +38,22 @@ export function performDiplomacy(
   if (!envoy || envoy.status > 2 || state.cities[envoy.cityId]?.owner !== playerId) {
     return { state, message: '請指派我國在朝武將出使。', accepted: false };
   }
+  if (envoy.acted) {
+    return { state, message: `${envoy.name} 本月已行動完畢。`, accepted: false };
+  }
   const cap = state.cities[pCo.capitalId];
   const tCap = state.cities[tCo.capitalId];
   if (!cap || !tCap) {
     return { state, message: '找不到雙方國都。', accepted: false };
   }
+
+  const withEnvoyActed = (st: GameState): GameState => ({
+    ...st,
+    generals: {
+      ...st.generals,
+      [envoyId]: { ...st.generals[envoyId], acted: true },
+    },
+  });
 
   const pName = COUNTRY_META_MAP[playerId].name;
   const tName = COUNTRY_META_MAP[targetCountryId].name;
@@ -84,7 +95,7 @@ export function performDiplomacy(
         diplomacy: setRel(playerId, targetCountryId, relEntry.relation + gain, relEntry.status),
       };
       const msg = `${envoy.name} 奉金 ${gift} 出使 ${tName} 親善訪問，邦交提升至 ${clamp(relEntry.relation + gain, 0, 100)}。`;
-      return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+      return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
     }
 
     case 'pay_tribute': {
@@ -102,7 +113,7 @@ export function performDiplomacy(
         diplomacy: setRel(playerId, targetCountryId, relEntry.relation + 15, relEntry.status),
       };
       const msg = `向宗主國 ${tName} 繳納貢金 40，${tName} 宰相接受貢金!!`;
-      return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+      return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
     }
 
     case 'intimidate': {
@@ -121,14 +132,14 @@ export function performDiplomacy(
           diplomacy: setRel(playerId, targetCountryId, relEntry.relation - 10, 1),
         };
         const msg = `${envoy.name} 國力威嚇成功！${tName} 成為 ${pName} 附庸!!`;
-        return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+        return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
       }
       const next: GameState = {
         ...state,
         diplomacy: setRel(playerId, targetCountryId, relEntry.relation - 15, relEntry.status),
       };
       const msg = `${tName} 宰相拒絕接受威嚇!! 邦交下降。`;
-      return { state: addLog(next, 'diplo', msg), message: msg, accepted: false };
+      return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: false };
     }
 
     case 'demand_tribute': {
@@ -147,7 +158,7 @@ export function performDiplomacy(
           diplomacy: setRel(playerId, targetCountryId, relEntry.relation - 8, relEntry.status),
         };
         const msg = `向附庸 ${tName} 強行索貢黃金 ${amt}！`;
-        return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+        return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
       }
       const next: GameState = {
         ...state,
@@ -155,7 +166,7 @@ export function performDiplomacy(
         diplomacy: setRel(playerId, targetCountryId, 15, 2),
       };
       const msg = `${tName} 否定我國宗主地位，雙方爆發戰爭!!`;
-      return { state: addLog(next, 'war', msg), message: msg, accepted: false };
+      return { state: addLog(withEnvoyActed(next), 'war', msg), message: msg, accepted: false };
     }
 
     case 'declare_war': {
@@ -169,7 +180,7 @@ export function performDiplomacy(
         diplomacy: setRel(playerId, targetCountryId, 5, 2),
       };
       const msg = `${pName} 正式向 ${tName} 宣戰!!`;
-      return { state: addLog(next, 'war', msg), message: msg, accepted: true };
+      return { state: addLog(withEnvoyActed(next), 'war', msg), message: msg, accepted: true };
     }
 
     case 'non_aggression': {
@@ -184,10 +195,10 @@ export function performDiplomacy(
           diplomacy: setRel(playerId, targetCountryId, relEntry.relation + 15, 1),
         };
         const msg = `${pName} 與 ${tName} 簽訂不戰同盟!!`;
-        return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+        return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
       }
       const msg = `${tName} 宰相拒絕締結同盟!!`;
-      return { state: addLog(state, 'diplo', msg), message: msg, accepted: false };
+      return { state: addLog(withEnvoyActed(state), 'diplo', msg), message: msg, accepted: false };
     }
 
     case 'break_alliance': {
@@ -197,7 +208,7 @@ export function performDiplomacy(
         diplomacy: setRel(playerId, targetCountryId, Math.max(10, relEntry.relation - 35), 0),
       };
       const msg = `${pName} 與 ${tName} 同盟破裂!!`;
-      return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+      return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
     }
 
     case 'sue_peace': {
@@ -211,10 +222,10 @@ export function performDiplomacy(
           diplomacy: setRel(playerId, targetCountryId, 45, 0),
         };
         const msg = `${envoy.name} 出使求和成功，與 ${tName} 停戰!!`;
-        return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+        return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
       }
       const msg = `${tName} 拒絕停戰求和!!`;
-      return { state: addLog(state, 'diplo', msg), message: msg, accepted: false };
+      return { state: addLog(withEnvoyActed(state), 'diplo', msg), message: msg, accepted: false };
     }
 
     case 'sow_discord': {
@@ -237,14 +248,14 @@ export function performDiplomacy(
           diplomacy: setRel(targetCountryId, thirdCountryId, newRel, newStatus),
         };
         const msg = `計策成功!! ${envoy.name} 成功離間 ${tName} 與 ${c3Name} 邦交！`;
-        return { state: addLog(next, 'diplo', msg), message: msg, accepted: true };
+        return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: true };
       }
       const next: GameState = {
         ...state,
         cities: { ...state.cities, [cap.id]: { ...cap, gold: cap.gold - 40 } },
       };
       const msg = `計策失敗!! 離間 ${tName} 與 ${c3Name} 未果。`;
-      return { state: addLog(next, 'diplo', msg), message: msg, accepted: false };
+      return { state: addLog(withEnvoyActed(next), 'diplo', msg), message: msg, accepted: false };
     }
 
     case 'war_alliance': {
@@ -265,10 +276,10 @@ export function performDiplomacy(
           diplomacy: setRel(targetCountryId, thirdCountryId, 10, 2),
         };
         const msg = `${tName} 答應聯軍討伐 ${c3Name}，向 ${c3Name} 宣戰!!`;
-        return { state: addLog(next, 'war', msg), message: msg, accepted: true };
+        return { state: addLog(withEnvoyActed(next), 'war', msg), message: msg, accepted: true };
       }
       const msg = `${tName} 拒決聯軍出兵請求。`;
-      return { state: addLog(state, 'diplo', msg), message: msg, accepted: false };
+      return { state: addLog(withEnvoyActed(state), 'diplo', msg), message: msg, accepted: false };
     }
   }
 }

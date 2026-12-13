@@ -27,11 +27,12 @@ export const InvasionModal: React.FC<InvasionModalProps> = ({
 
   const available = getCityGenerals(state, fromCityId).filter((g) => g.troops > 0);
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
-    available.slice(0, Math.min(3, available.length)).map((g) => g.id)
+    available.filter((g) => !g.acted).slice(0, Math.min(3, available.length)).map((g) => g.id)
   );
   const [formationId, setFormationId] = useState<number>(0);
 
   const toggleGen = (gid: number) => {
+    if (state.generals[gid]?.acted) return;
     setSelectedIds((prev) => {
       if (prev.includes(gid)) return prev.filter((x) => x !== gid);
       if (prev.length >= 5) return prev;
@@ -76,15 +77,18 @@ export const InvasionModal: React.FC<InvasionModalProps> = ({
                 {available.map((g) => {
                   const idx = selectedIds.indexOf(g.id);
                   const checked = idx !== -1;
+                  const acted = !!g.acted;
                   return (
                     <button
                       key={g.id}
+                      disabled={acted}
                       onClick={() => toggleGen(g.id)}
                       style={{
                         justifyContent: 'space-between',
                         padding: '6px 10px',
                         borderColor: checked ? 'var(--accent-gold)' : 'var(--border-bronze)',
                         background: checked ? '#2d2318' : 'var(--bg-card)',
+                        opacity: acted ? 0.55 : 1,
                       }}
                     >
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -94,6 +98,11 @@ export const InvasionModal: React.FC<InvasionModalProps> = ({
                           {idx === 0 && (
                             <span className="badge" style={{ marginLeft: 6, background: '#8f2d20', color: '#fff' }}>
                               主帥
+                            </span>
+                          )}
+                          {acted && (
+                            <span className="badge" style={{ marginLeft: 6, background: '#3a3026', color: '#b3a48b' }}>
+                              已行動
                             </span>
                           )}
                           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>

@@ -93,6 +93,7 @@ export interface GeneralState {
   formations: number[]; // length 8
   power?: number;
   ageYears: number;
+  acted?: boolean;
 }
 
 export interface CountryState {
@@ -166,9 +167,11 @@ export interface GameState {
   winnerCountryId: number | null;
   logs: LogEntry[];
   nextLogId: number;
+  lastEventVisual?: { frame: number; title: string; detail: string } | null;
   settings: {
     soundEnabled: boolean;
     animEnabled: boolean;
+    bgmEnabled?: boolean;
   };
 }
 

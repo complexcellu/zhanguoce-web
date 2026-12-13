@@ -14,7 +14,7 @@ import { executeCheat } from './engine/cheats';
 import { processMonthTurn } from './engine/domestic';
 import { checkVictory, createNewGame, getCountryCities } from './engine/init';
 import { launchInvasion } from './engine/military';
-import { playTone } from './engine/sound';
+import { playTone, setBgmEnabled, startBgm } from './engine/sound';
 import { saveAutosave } from './engine/storage';
 import type { BattleState, CheatId, GameState } from './engine/types';
 
@@ -96,6 +96,49 @@ export const App: React.FC = () => {
     }
   };
 
+  // Screen-based authentic 1992 AdLib BGM switcher
+  useEffect(() => {
+    if (!gameState) {
+      startBgm(13); // WSM14.CMF Title Theme
+      return;
+    }
+    const bgmOn = gameState.settings.bgmEnabled !== false;
+    setBgmEnabled(bgmOn);
+    if (!bgmOn) return;
+
+    if (gameState.winnerCountryId !== null) {
+      startBgm(14); // WSM15.CMF Ending
+    } else if (gameState.battle) {
+      startBgm(11); // WSM12.CMF Battle
+    } else {
+      startBgm((gameState.playerCountryId - 1) % 9); // WSM01..WSM09
+    }
+  }, [
+    gameState?.playerCountryId,
+    !!gameState?.battle,
+    gameState?.winnerCountryId,
+    gameState?.settings.bgmEnabled,
+    !gameState,
+  ]);
+
+  const toggleBgmSetting = () => {
+    if (!gameState) return;
+    const nextBgm = gameState.settings.bgmEnabled === false;
+    setBgmEnabled(nextBgm);
+    commitState({
+      ...gameState,
+      settings: { ...gameState.settings, bgmEnabled: nextBgm },
+    });
+  };
+
+  const toggleAnimSetting = () => {
+    if (!gameState) return;
+    commitState({
+      ...gameState,
+      settings: { ...gameState.settings, animEnabled: !gameState.settings.animEnabled },
+    });
+  };
+
   // Classic desktop keyboard cheat listener (F1-F2-F3-A, etc.)
   useEffect(() => {
     if (!gameState || gameState.battle) return;
@@ -148,6 +191,8 @@ export const App: React.FC = () => {
             playTone('chime', committed.settings.soundEnabled);
             commitState(committed, '戰役結束，已更新戰略形勢。');
           }}
+          onToggleAnim={toggleAnimSetting}
+          onToggleBgm={toggleBgmSetting}
         />
         {toast && <div className="toast-banner">{toast}</div>}
       </>
@@ -164,6 +209,7 @@ export const App: React.FC = () => {
         onOpenLogs={() => setShowLogs(true)}
         onOpenCheats={() => setShowCheats(true)}
         onOpenSystem={() => setActiveTab('system')}
+        onToggleBgm={toggleBgmSetting}
       />
 
       <main className="main-workspace">
@@ -277,6 +323,19 @@ export const App: React.FC = () => {
               <strong style={{ color: '#d96b59', fontSize: 18 }}>社稷傾覆 · 國家滅亡</strong>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <img
+                src="./assets/defeat.png"
+                alt="兵敗國亡"
+                style={{
+                  width: '100%',
+                  maxHeight: 170,
+                  objectFit: 'contain',
+                  background: '#0e0b09',
+                  borderRadius: 6,
+                  border: '1px solid var(--border-bronze)',
+                  imageRendering: 'pixelated',
+                }}
+              />
               <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 14 }}>
                 我國最後一座城池已失守。您可以讀取先前的進度重新來過，或返回主畫面再開新局。
               </p>

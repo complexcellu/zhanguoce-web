@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FastForward, Play, Shield, Sparkles, Swords } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FastForward, Film, Music, Play, Shield, Sparkles, Swords, VolumeX } from 'lucide-react';
 import {
   attackBattleUnit,
   autoResolveBattle,
@@ -16,14 +16,18 @@ import {
   waitBattleUnit,
 } from '../engine/battle';
 import { CITY_STATIC_MAP, COUNTRY_META_MAP, FORMATION_POWER, GAME_DATA, STANCE_META, TERRAIN_META } from '../engine/data';
+import { getCurrentBgmMeta, nextBgmTrack, playTone, setBgmEnabled, subscribeBgm } from '../engine/sound';
 import type { BattleState, GameState, TacticStance } from '../engine/types';
 import { Portrait } from './Portrait';
+import { TacticalClashModal } from './TacticalClashModal';
 
 interface BattleViewProps {
   state: GameState;
   battle: BattleState;
   onUpdateBattle: (nextBattle: BattleState) => void;
   onFinishBattle: (finalBattle: BattleState) => void;
+  onToggleAnim?: () => void;
+  onToggleBgm?: () => void;
 }
 
 export const BattleView: React.FC<BattleViewProps> = ({
@@ -31,6 +35,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
   battle,
   onUpdateBattle,
   onFinishBattle,
+  onToggleAnim,
+  onToggleBgm,
 }) => {
   const playerSide: 'atk' | 'def' =
     battle.attackerCountryId === state.playerCountryId ? 'atk' : 'def';
@@ -39,6 +45,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
     return battle.units.find((u) => u.side === playerSide && u.troops > 0)?.uid ?? null;
   });
   const [stratagemMode, setStratagemMode] = useState<'離間' | '威嚇' | '謠言' | null>(null);
+  const [pendingClash, setPendingClash] = useState<{ atkUid: string; defUid: string } | null>(null);
+  const [bgmMeta, setBgmMeta] = useState(() => getCurrentBgmMeta());
+
+  useEffect(() => subscribeBgm(() => setBgmMeta(getCurrentBgmMeta())), []);
 
   const selectedUnit = battle.units.find((u) => u.uid === selectedUid && u.troops > 0) ?? null;
 
@@ -76,14 +86,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
         if (stratagemMode) {
           const next = castStratagem(state, battle, selectedUnit.uid, unitHere.uid, stratagemMode);
           setStratagemMode(null);
+          playTone('chime', state.settings.soundEnabled);
           onUpdateBattle(next);
           return;
         }
-        const next = attackBattleUnit(state, battle, selectedUnit.uid, unitHere.uid);
-        onUpdateBattle(next);
+        if (state.settings.animEnabled) {
+          setPendingClash({ atkUid: selectedUnit.uid, defUid: unitHere.uid });
+        } else {
+          playTone('clash', state.settings.soundEnabled);
+          const next = attackBattleUnit(state, battle, selectedUnit.uid, unitHere.uid);
+          onUpdateBattle(next);
+        }
         return;
       }
       if (!unitHere && reachableSet.has(`${row},${col}`)) {
+        playTone('click', state.settings.soundEnabled);
         const next = moveBattleUnit(battle, selectedUnit.uid, row, col);
         onUpdateBattle(next);
         return;
@@ -157,6 +174,34 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            className="btn-sm"
+            onClick={() => {
+              if (onToggleBgm) {
+                onToggleBgm();
+              } else {
+                setBgmEnabled(!bgmMeta.enabled);
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              nextBgmTrack();
+            }}
+            title={`音樂：${bgmMeta.trackName}`}
+          >
+            {bgmMeta.enabled ? <Music size={14} color="#f2c94c" /> : <VolumeX size={14} />}
+            <span className="hide-xs">{bgmMeta.enabled ? '配樂' : '靜音'}</span>
+          </button>
+          {onToggleAnim && (
+            <button
+              className="btn-sm"
+              onClick={onToggleAnim}
+              title="切換 5×5 陣型接戰特寫動畫"
+            >
+              <Film size={14} color={state.settings.animEnabled ? '#f2c94c' : '#8c7d65'} />
+              <span className="hide-xs">特寫:{state.settings.animEnabled ? '開' : '關'}</span>
+            </button>
+          )}
           {battle.result === 'ongoing' ? (
             <>
               <button className="btn-sm" onClick={handleAutoStep}>
@@ -188,9 +233,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 const isReach = reachableSet.has(`${r},${c}`);
                 const isAtk = !!unit && attackableUids.has(unit.uid);
                 const isSel = !!unit && unit.uid === selectedUid;
-                const unitCo = unit
-                  ? COUNTRY_META_MAP[unit.side === 'atk' ? battle.attackerCountryId : battle.defenderCountryId]
-                  : null;
+                const unitCountryId = unit
+                  ? unit.side === 'atk'
+                    ? battle.attackerCountryId
+                    : battle.defenderCountryId
+                  : 0;
+                const unitCo = unit ? COUNTRY_META_MAP[unitCountryId] : null;
+                const tilePosX = `${(Math.min(9, Math.max(0, terr)) / 9) * 100}%`;
 
                 return (
                   <div
@@ -199,9 +248,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
                     style={{
                       backgroundColor: tMeta.color,
                       borderColor: terr === 6 ? '#b83b2a' : tMeta.stroke,
-                      backgroundImage: tMeta.impassable
-                        ? 'repeating-linear-gradient(45deg, rgba(0,0,0,0.35), rgba(0,0,0,0.35) 3px, rgba(255,255,255,0.06) 3px, rgba(255,255,255,0.06) 6px)'
-                        : undefined,
+                      overflow: 'hidden',
                     }}
                     title={
                       tMeta.impassable
@@ -210,31 +257,80 @@ export const BattleView: React.FC<BattleViewProps> = ({
                     }
                     onClick={() => handleCellClick(r, c)}
                   >
+                    {/* Original 1992 WS2.KCU Terrain Tile Layer */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        backgroundImage: 'url(./assets/battle_tiles.png)',
+                        backgroundSize: '1000% 100%',
+                        backgroundPosition: `${tilePosX} 0%`,
+                        imageRendering: 'pixelated',
+                        opacity: tMeta.impassable ? 0.65 : 0.92,
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    {tMeta.impassable && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          backgroundImage:
+                            'repeating-linear-gradient(45deg, rgba(0,0,0,0.35), rgba(0,0,0,0.35) 3px, rgba(255,255,255,0.06) 3px, rgba(255,255,255,0.06) 6px)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    )}
                     {unit ? (
                       <div
                         style={{
-                          width: '92%',
-                          height: '92%',
+                          position: 'relative',
+                          zIndex: 1,
+                          width: '94%',
+                          height: '94%',
                           borderRadius: 4,
-                          background: unitCo?.color ?? '#333',
+                          background: `${unitCo?.color ?? '#333'}dd`,
                           border: `1.5px solid ${unit.acted ? '#6b6153' : unitCo?.accent ?? '#d4af37'}`,
                           opacity: unit.acted ? 0.72 : 1,
                           display: 'flex',
                           flexDirection: 'column',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          lineHeight: 1.05,
+                          lineHeight: 1.0,
                           overflow: 'hidden',
                         }}
                       >
-                        <span style={{ fontSize: 10, fontWeight: 700, color: '#fff' }}>
-                          {unit.name.slice(0, 2)}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <span
+                            style={{
+                              width: 10,
+                              height: 7,
+                              backgroundImage: 'url(./assets/battle_flags.png)',
+                              backgroundSize: '900% 100%',
+                              backgroundPosition: `${((Math.max(1, unitCountryId) - 1) / 8) * 100}% 0%`,
+                              imageRendering: 'pixelated',
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span style={{ fontSize: 9, fontWeight: 700, color: '#fff', textShadow: '0 1px 2px #000' }}>
+                            {unit.name.slice(0, 2)}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: 8, color: '#f6d56f', textShadow: '0 1px 1px #000' }}>
+                          {unit.troops}
                         </span>
-                        <span style={{ fontSize: 8, color: '#f6d56f' }}>{unit.troops}</span>
                       </div>
                     ) : (
-                      <span style={{ fontSize: 8, color: tMeta.impassable ? 'rgba(242,163,153,0.45)' : 'rgba(236,226,206,0.38)' }}>
-                        {terr === 6 ? '城' : terr === 5 ? '嶺×' : terr === 9 ? '潭×' : terr === 8 ? '河' : ''}
+                      <span
+                        style={{
+                          position: 'relative',
+                          zIndex: 1,
+                          fontSize: 8,
+                          color: tMeta.impassable ? 'rgba(242,163,153,0.65)' : 'rgba(255,248,225,0.55)',
+                          textShadow: '0 1px 2px #000',
+                        }}
+                      >
+                        {terr === 6 ? '城' : terr === 5 ? '×' : terr === 9 ? '×' : ''}
                       </span>
                     )}
                   </div>
@@ -243,11 +339,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
             )}
           </div>
 
-          {/* Terrain Legend */}
+          {/* Terrain Legend with WS2.KCU swatches */}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6, fontSize: 11 }}>
             {Object.entries(TERRAIN_META).map(([k, v]) => (
               <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--text-muted)' }}>
-                <span style={{ width: 10, height: 10, borderRadius: 2, background: v.color, border: `1px solid ${v.stroke}` }} />
+                <span
+                  style={{
+                    width: 14,
+                    height: 10,
+                    borderRadius: 2,
+                    backgroundImage: 'url(./assets/battle_tiles.png)',
+                    backgroundSize: '1000% 100%',
+                    backgroundPosition: `${(Number(k) / 9) * 100}% 0%`,
+                    imageRendering: 'pixelated',
+                    border: `1px solid ${v.stroke}`,
+                  }}
+                />
                 {v.name}
               </span>
             ))}
@@ -438,6 +545,27 @@ export const BattleView: React.FC<BattleViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 1992 Two-Layer 5x5 Formation Clash Modal */}
+      {pendingClash && (() => {
+        const atkU = battle.units.find((u) => u.uid === pendingClash.atkUid);
+        const defU = battle.units.find((u) => u.uid === pendingClash.defUid);
+        if (!atkU || !defU) return null;
+        return (
+          <TacticalClashModal
+            state={state}
+            battle={battle}
+            attacker={atkU}
+            defender={defU}
+            onDisableAnim={onToggleAnim}
+            onResolve={() => {
+              const next = attackBattleUnit(state, battle, pendingClash.atkUid, pendingClash.defUid);
+              setPendingClash(null);
+              onUpdateBattle(next);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

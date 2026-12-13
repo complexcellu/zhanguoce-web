@@ -29,12 +29,13 @@ export const EndingModal: React.FC<EndingModalProps> = ({
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <img
-            src="./assets/scene_2.png"
-            alt="天下統一"
+            src={`./assets/ending_${winnerCountryId}.png`}
+            alt={`${co.name} 天下統一`}
             style={{
               width: '100%',
-              maxHeight: 150,
-              objectFit: 'cover',
+              maxHeight: 170,
+              objectFit: 'contain',
+              background: '#0e0b09',
               borderRadius: 6,
               border: '1px solid var(--border-bronze)',
               imageRendering: 'pixelated',

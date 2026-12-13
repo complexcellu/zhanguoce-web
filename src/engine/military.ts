@@ -28,6 +28,9 @@ export function recruitTroops(
   if (!gen || gen.cityId !== cityId || gen.status > 2) {
     return { state, message: '該武將不在本城駐防。' };
   }
+  if (gen.acted) {
+    return { state, message: `${gen.name} 本月已行動完畢。` };
+  }
   if (city.population < 300) {
     return { state, message: '人民太少無法徵兵!!' };
   }
@@ -62,6 +65,7 @@ export function recruitTroops(
         troops: newTroops,
         training: clamp(newTrain, 0, 100),
         weaponRate: calcWeaponRate(newTroops, gen.chariots),
+        acted: true,
       },
     },
   };
@@ -86,6 +90,9 @@ export function buildChariots(
   if (!gen || gen.cityId !== cityId || gen.status > 2) {
     return { state, message: '該武將不在本城。' };
   }
+  if (gen.acted) {
+    return { state, message: `${gen.name} 本月已行動完畢。` };
+  }
   if (gen.chariots >= 100) {
     return { state, message: '車輛已滿，無法製造!!' };
   }
@@ -108,6 +115,7 @@ export function buildChariots(
         ...gen,
         chariots: newChariots,
         weaponRate: calcWeaponRate(gen.troops, newChariots),
+        acted: true,
       },
     },
   };
@@ -222,7 +230,7 @@ export function moveArmy(
   const co = state.countries[state.playerCountryId];
   const filteredIds = generalIds.filter((gid) => {
     const g = state.generals[gid];
-    if (!g || g.cityId !== fromCityId || g.status > 2) return false;
+    if (!g || g.cityId !== fromCityId || g.status > 2 || g.acted) return false;
     // 朝廷大臣不可隨意調離首都
     if (fromCityId === co.capitalId && (gid === co.pmId || co.officials.includes(gid))) {
       return false;
@@ -230,7 +238,13 @@ export function moveArmy(
     return true;
   });
   if (filteredIds.length === 0 && gold <= 0 && grain <= 0) {
-    return { state, message: '朝廷大臣不可移防!! 請選擇一般武將或物資。' };
+    const anyActed = generalIds.some((gid) => state.generals[gid]?.acted);
+    return {
+      state,
+      message: anyActed
+        ? '所選武將本月已行動完畢。'
+        : '朝廷大臣不可移防!! 請選擇一般武將或物資。',
+    };
   }
 
   const moveGold = clamp(Math.round(gold), 0, Math.min(fromCity.gold, 999 - toCity.gold));
@@ -239,7 +253,7 @@ export function moveArmy(
   let newFromGov = fromCity.governorId;
   for (const gid of filteredIds) {
     const g = generals[gid];
-    generals[gid] = { ...g, cityId: toCityId, status: g.status === 1 ? 2 : g.status };
+    generals[gid] = { ...g, cityId: toCityId, status: g.status === 1 ? 2 : g.status, acted: true };
     if (newFromGov === gid) newFromGov = 0;
   }
   if (newFromGov === 0) {
@@ -292,10 +306,14 @@ export function launchInvasion(
 
   const validGens = generalIds
     .map((id) => state.generals[id])
-    .filter((g) => g && g.cityId === fromCityId && g.status <= 2 && g.troops > 0)
+    .filter((g) => g && g.cityId === fromCityId && g.status <= 2 && g.troops > 0 && !g.acted)
     .slice(0, 5);
   if (validGens.length === 0) {
-    return { state, message: '請至少選擇 1 位有兵力的武將出戰！' };
+    const anyActed = generalIds.some((id) => state.generals[id]?.acted);
+    return {
+      state,
+      message: anyActed ? '所選武將本月已行動完畢，無法出征！' : '請至少選擇 1 位有兵力的武將出戰！',
+    };
   }
   if (fromCity.grain < 20) {
     return { state, message: '出發城池軍糧不足（至少需 20）。' };
@@ -316,6 +334,11 @@ export function launchInvasion(
     },
   };
 
+  const generals = { ...state.generals };
+  for (const vg of validGens) {
+    generals[vg.id] = { ...generals[vg.id], acted: true };
+  }
+
   const battle = createBattleState(state, fromCityId, targetCityId, validGens.map((g) => g.id), formationId);
   const next: GameState = {
     ...state,
@@ -323,6 +346,7 @@ export function launchInvasion(
       ...state.cities,
       [fromCityId]: { ...fromCity, grain: fromCity.grain - 20 },
     },
+    generals,
     diplomacy,
     battle,
   };

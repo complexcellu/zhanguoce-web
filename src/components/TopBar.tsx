@@ -1,7 +1,8 @@
-import React, { useRef } from 'react';
-import { Bell, Calendar, FastForward, ScrollText, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, Calendar, FastForward, Music, ScrollText, SkipForward, Sparkles, VolumeX } from 'lucide-react';
 import { COUNTRY_META_MAP } from '../engine/data';
 import { getCountrySummary } from '../engine/init';
+import { getCurrentBgmMeta, nextBgmTrack, subscribeBgm } from '../engine/sound';
 import type { GameState } from '../engine/types';
 
 interface TopBarProps {
@@ -10,6 +11,7 @@ interface TopBarProps {
   onOpenLogs: () => void;
   onOpenCheats: () => void;
   onOpenSystem: () => void;
+  onToggleBgm: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -18,8 +20,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenLogs,
   onOpenCheats,
   onOpenSystem,
+  onToggleBgm,
 }) => {
   const tapTimesRef = useRef<number[]>([]);
+  const [bgmMeta, setBgmMeta] = useState(() => getCurrentBgmMeta());
+  useEffect(() => subscribeBgm(() => setBgmMeta(getCurrentBgmMeta())), []);
+  const bgmOn = state.settings.bgmEnabled !== false;
   const coMeta = COUNTRY_META_MAP[state.playerCountryId];
   const summary = getCountrySummary(state, state.playerCountryId);
 
@@ -74,6 +80,24 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button
+          className="btn-sm"
+          onClick={onToggleBgm}
+          title={bgmOn ? `背景配樂：${bgmMeta.trackName}（點擊靜音）` : '開啟 1992 原版配樂'}
+        >
+          {bgmOn ? <Music size={14} color="#f2c94c" /> : <VolumeX size={14} />}
+          <span className="hide-xs">{bgmOn ? '配樂' : '靜音'}</span>
+        </button>
+        {bgmOn && (
+          <button
+            className="btn-sm"
+            onClick={() => nextBgmTrack()}
+            title={`切換下一首（目前：${bgmMeta.trackName}）`}
+            style={{ padding: '4px 6px' }}
+          >
+            <SkipForward size={13} />
+          </button>
+        )}
         <button className="btn-sm" onClick={onOpenCheats} title="鬼谷秘卷（6 大原版秘技）">
           <Sparkles size={14} color="#d4af37" />
           <span className="hide-xs">秘卷</span>

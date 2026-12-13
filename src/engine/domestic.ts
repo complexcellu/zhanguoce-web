@@ -1,7 +1,21 @@
 import { CITY_STATIC_MAP, COUNTRY_META_MAP, OFFICIAL_TITLES } from './data';
 import { addLog, getCityGenerals, getCountryCities } from './init';
 import { calcWeaponRate } from './military';
-import type { CityBudgets, GameState } from './types';
+import type { CityBudgets, GameState, GeneralState } from './types';
+
+function getBestStat(g: GeneralState): { idx: number; val: number } {
+  const stats = [g.zhi, g.xin, g.ren, g.yong, g.yan];
+  let bestIdx = 0;
+  for (let i = 1; i < stats.length; i++) {
+    if (stats[i] > stats[bestIdx]) bestIdx = i;
+  }
+  return { idx: bestIdx, val: stats[bestIdx] };
+}
+
+function getStatByIndex(g: GeneralState, idx: number): number {
+  const stats = [g.zhi, g.xin, g.ren, g.yong, g.yan];
+  return stats[idx] ?? g.zhi;
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -301,8 +315,15 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
 
   let cities = { ...state.cities };
   let generals = { ...state.generals };
+  for (const gidStr of Object.keys(generals)) {
+    const gid = Number(gidStr);
+    if (generals[gid].acted) {
+      generals[gid] = { ...generals[gid], acted: false };
+    }
+  }
   const logs = [...state.logs];
   let nextLogId = state.nextLogId;
+  let lastEventVisual: GameState['lastEventVisual'] = null;
 
   const pushLog = (type: GameState['logs'][number]['type'], text: string) => {
     logs.unshift({ id: nextLogId++, yearBC: nextYearBC, month: nextMonth, type, text });
@@ -451,7 +472,11 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
             gold: clamp(ac.gold + ac.commerce * 2, 0, 999),
           };
           if (ac.owner === state.playerCountryId) {
-            pushLog('info', `${CITY_STATIC_MAP[aid].name} 喜獲豐收!! 軍糧＋農業×2、黃金＋商業×2。`);
+            const msg = `${CITY_STATIC_MAP[aid].name} 喜獲豐收!! 軍糧＋農業×2、黃金＋商業×2。`;
+            pushLog('info', msg);
+            if (!lastEventVisual) {
+              lastEventVisual = { frame: 16, title: `${CITY_STATIC_MAP[aid].name} 喜獲豐收`, detail: msg };
+            }
           }
         }
       } else {
@@ -477,7 +502,16 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
               floodControl: Math.max(1, Math.trunc(ac.floodControl / 3) * 2),
             };
             if (ac.owner === state.playerCountryId) {
-              pushLog('disaster', `${CITY_STATIC_MAP[aid].name} 發生${disasterName}!! 民心、人口與農商建設受損。`);
+              const msg = `${CITY_STATIC_MAP[aid].name} 發生${disasterName}!! 民心、人口與農商建設受損。`;
+              pushLog('disaster', msg);
+              if (!lastEventVisual) {
+                const frameMap: Record<string, number> = { 水災: 14, 旱災: 15, 大雪: 17, 蝗災: 21 };
+                lastEventVisual = {
+                  frame: frameMap[disasterName] ?? 14,
+                  title: `${CITY_STATIC_MAP[aid].name} ${disasterName}`,
+                  detail: msg,
+                };
+              }
             }
           }
         }
@@ -544,6 +578,123 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
     }
   }
 
+  // 5. Loyalty defection, free-general auto-join/wandering, and prisoner escape (WS.EXE 0xdbf0..0xdfd6)
+  // Mutual exclusivity per officer matches WS.EXE single loop (defectors this turn won't bounce back in 5B)
+  const newlyDefected = new Set<number>();
+
+  // 5A. Low-loyalty defection for regular stationed generals (status === 2)
+  for (const gidStr of Object.keys(generals)) {
+    const gid = Number(gidStr);
+    const g = generals[gid];
+    if (g.status !== 2) continue;
+    const city = cities[g.cityId];
+    if (!city || city.owner < 1 || city.owner > 9 || city.governorId === gid) continue;
+    const co = countries[city.owner];
+    if (!co || co.capitalId === 0 || co.pmId === gid || co.officials.includes(gid)) continue;
+
+    const pm = co.pmId > 0 ? generals[co.pmId] : undefined;
+    const best = getBestStat(g);
+    const pmBest = pm ? getStatByIndex(pm, best.idx) : 0;
+
+    const pmOutshoneDefect =
+      !!pm &&
+      best.val - 10 > pmBest &&
+      g.loyalty < 75 &&
+      Math.floor(rng() * 80) >= g.loyalty &&
+      Math.floor(rng() * 90) >= g.xin;
+    const ultraLowDefect = g.loyalty < 30 && Math.floor(rng() * 45) >= g.loyalty;
+
+    if (pmOutshoneDefect || ultraLowDefect) {
+      generals[gid] = { ...g, status: 3, troops: 0, chariots: 0, weaponRate: 0 };
+      newlyDefected.add(gid);
+      if (city.owner === state.playerCountryId) {
+        pushLog('info', `${g.name} 因忠誠動搖掛冠求去，流落 ${CITY_STATIC_MAP[g.cityId].name} 在野！`);
+      }
+    }
+  }
+
+  // 5B. Free-general auto-join & wandering (0xde16..0xdf1e; Jan & Jul, cap 10 joins/turn, skip #92 Wang Xu)
+  if (nextMonth === 1 || nextMonth === 7) {
+    let joinCount = 0;
+    for (const gidStr of Object.keys(generals)) {
+      const gid = Number(gidStr);
+      const g = generals[gid];
+      if (g.status !== 3 || gid === 92 || newlyDefected.has(gid)) continue;
+      const best = getBestStat(g);
+
+      let attractingCoId = 0;
+      let attractingPmVal = -1;
+      for (let coId = 1; coId <= 9; coId++) {
+        const co = countries[coId];
+        if (!co || co.capitalId === 0 || !co.pmId) continue;
+        const pm = generals[co.pmId];
+        if (!pm || pm.status > 2) continue;
+        const val = getStatByIndex(pm, best.idx);
+        if (val > attractingPmVal) {
+          attractingPmVal = val;
+          attractingCoId = coId;
+        }
+      }
+
+      if (attractingCoId === 0) continue;
+      const curCity = cities[g.cityId];
+      const cityGenCount = Object.values(generals).filter(
+        (x) => x.cityId === g.cityId && x.status <= 2
+      ).length;
+
+      if (
+        curCity &&
+        curCity.owner === attractingCoId &&
+        best.val - 10 <= attractingPmVal &&
+        cityGenCount < 20 &&
+        joinCount < 10
+      ) {
+        joinCount += 1;
+        const newLoyalty = clamp(100 - g.loyalty, 50, 95);
+        generals[gid] = { ...g, status: 2, loyalty: newLoyalty };
+        if (curCity.owner === state.playerCountryId) {
+          pushLog('info', `賢才 ${g.name} 慕名在 ${CITY_STATIC_MAP[g.cityId].name} 主動投奔我國！`);
+        }
+      } else {
+        const destCapId = countries[attractingCoId]?.capitalId ?? 0;
+        const capStat = CITY_STATIC_MAP[destCapId];
+        const curStat = CITY_STATIC_MAP[g.cityId];
+        if (capStat && curStat && destCapId !== g.cityId) {
+          const curDist = (curStat.x - capStat.x) ** 2 + (curStat.y - capStat.y) ** 2;
+          let bestNb = g.cityId;
+          let bestDist = curDist;
+          for (const nid of curStat.neighbors) {
+            const nStat = CITY_STATIC_MAP[nid];
+            if (!nStat) continue;
+            const d = (nStat.x - capStat.x) ** 2 + (nStat.y - capStat.y) ** 2;
+            if (d < bestDist) {
+              bestDist = d;
+              bestNb = nid;
+            }
+          }
+          if (bestNb !== g.cityId) {
+            generals[gid] = { ...g, cityId: bestNb };
+          }
+        }
+      }
+    }
+  }
+
+  // 5C. Prisoner escape (0xdf74..0xdfd4: if no valid governor OR prisoner.zhi + 10 > gov.zhi)
+  for (const gidStr of Object.keys(generals)) {
+    const gid = Number(gidStr);
+    const g = generals[gid];
+    if (g.status !== 6) continue;
+    const city = cities[g.cityId];
+    const gov = city?.governorId ? generals[city.governorId] : undefined;
+    if (!gov || gov.status > 2 || gov.cityId !== g.cityId || g.zhi + 10 > gov.zhi) {
+      generals[gid] = { ...g, status: 3, troops: 0, chariots: 0, weaponRate: 0 };
+      if (city?.owner === state.playerCountryId) {
+        pushLog('info', `囚犯 ${g.name} 趁隙自 ${CITY_STATIC_MAP[g.cityId].name} 越獄逃逸（流落在野）！`);
+      }
+    }
+  }
+
   if (getCountryCities({ ...state, cities }, state.playerCountryId).length === 0) {
     const pName = COUNTRY_META_MAP[state.playerCountryId].name;
     pushLog('war', `${pName} 城池盡失，社稷傾覆……`);
@@ -559,5 +710,6 @@ export function processMonthTurn(state: GameState, rng: () => number = Math.rand
     countries,
     logs: logs.slice(0, 120),
     nextLogId,
+    lastEventVisual,
   };
 }
